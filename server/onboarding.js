@@ -153,7 +153,7 @@ function findLevel(text) {
 
 function detectLanguage(rom, devanagari) {
   if (devanagari) return 'hi';
-  return /\b(hai|hain|hoon|hun|mein|men|chahiye|chahie|rehta|rahta|rehti|naya|nayi|baje|shaam|subah|saal|rupaye|mera|karna|karo|kar|aaj|khaya|kilo|aur|nahi|haan|jaata|jaati|wala|wale|theek|sahi|pehle|dusre|bhai)\b/.test(rom) ? 'hi' : 'en';
+  return /\b(hai|hain|hoon|hun|mein|men|chahiye|chahie|rehta|rahta|rehti|naya|nayi|baje|shaam|subah|saal|rupaye|mera|karna|karo|kar|aaj|khaya|kilo|aur|nahi|haan|jaata|jaati|wala|wale|theek|sahi|pehle|dusre|bhai|kuch|bhi|yaar|mujhe|mujhko|meri|matlab|lekin|abhi)\b/.test(rom) ? 'hi' : 'en';
 }
 
 /** Parse one utterance into profile fields (only the fields it actually mentions). */

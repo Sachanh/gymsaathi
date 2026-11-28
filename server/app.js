@@ -20,7 +20,9 @@ function createApp({ dataFile, llmClient = llm } = {}) {
   app.use(express.static(path.join(__dirname, '..', 'public')));
 
   const clean = (s) => String(s || '').slice(0, 400);
-  const pool = () => [...SEED, ...store.allUsers().filter((u) => u.level && u.city)];
+  const pool = () => [...SEED, ...store.allUsers().filter((u) => u.level && u.city && u.time).map((u) => ({
+    ...u, name: u.name || `Member ${u.id.slice(-4)}`, area: u.area || u.city, offersCoaching: u.offersCoaching || !!u.coachRate,
+  }))];
   const langOf = (u) => (u && u.language === 'en' ? 'en' : 'hi');
   const out = (msg, lang) => ({ speech: say(msg, lang), lang });
 

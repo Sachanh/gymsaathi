@@ -76,6 +76,7 @@ function rankMatches(user, pool, limit = 5) {
     if (c.rating >= 4.7 && kind === 'coach') reasons.push('top_rated');
     let score = 30 * cityPts + 20 * tPts + 20 * gPts + 20 * bPts + 10 * qPts;
     if (kind === 'coach' || kind === 'student') score += 4; // the product's core promise: peer coaching
+    if (kind === 'peer') score *= 0.85; // coaches see students first, other coaches second
     out.push({ id: c.id, kind, score: Math.round(Math.min(score, 100)), reasons, profile: c });
   }
   return out.sort((a, b) => b.score - a.score).slice(0, limit);

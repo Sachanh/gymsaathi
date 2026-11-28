@@ -102,3 +102,12 @@ test('English profile replies in English', async () => {
   const r = await post('/api/onboarding', { text: 'I live in Bangalore, beginner, want to lose weight, 7 am, budget 800 rupees' });
   assert.equal(r.lang, 'en'); assert.match(r.speech, /Bengaluru/);
 });
+
+test('coach profile gets students first and a named matches list', async () => {
+  const a = await post('/api/onboarding', { text: "I'm experienced, 5 saal se gym, ₹200 per session coach kar sakta hoon, Kanpur, weight loss, shaam 7 baje" });
+  assert.equal(a.status, 'confirm'); assert.match(a.speech, /₹200/);
+  const b = await post('/api/onboarding', { text: 'हाँ', stage: 'confirm', draft: a.draft });
+  assert.equal(b.status, 'saved');
+  assert.equal(b.matches[0].kind, 'student');
+  assert.ok(b.matches.every((m) => m.profile.name && m.profile.area));
+});
