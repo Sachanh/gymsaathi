@@ -83,6 +83,7 @@ function createApp({ dataFile, llmClient = llm } = {}) {
     }
 
     const { draft: merged, changed } = mergeDraft(draft, parsed);
+    if (body.lang === 'en' || body.lang === 'hi') merged.language = body.lang; // explicit toggle in the UI wins
     const lang = merged.language;
 
     if (stage === 'confirm') {
@@ -174,9 +175,9 @@ function createApp({ dataFile, llmClient = llm } = {}) {
       const prev = rest.weightKg ? bestWeight(store, user.id, rest.exerciseId) : 0;
       const isPr = !!(rest.weightKg && prev && rest.weightKg > prev);
       if (isPr) pr = rest;
-      return { ...rest, pr: isPr };
+      return { ...rest, pr: isPr, label: describe(rest, lang) };
     });
-    if (meal) toSave.push({ ...meal });
+    if (meal) toSave.push({ ...meal, label: describeMeal(meal, lang) });
     const saved = store.addLogs(user.id, toSave);
     store.saveUser({ id: user.id, pending: null });
     const summary = summarize(store, user.id);

@@ -96,7 +96,7 @@ function editDistance(a, b) {
 const NUM = new Map();
 const addNums = (value, words, en = false) => words.split('|').forEach((w) => NUM.set(canon(w), { kind: 'unit', value, en }));
 const hindi = {
-  0: 'zero|shunya', 1: 'ek', 2: 'do', 3: 'teen', 4: 'char|chaar', 5: 'paanch|panch', 6: 'chhe|chhah|chah|che|chhai', 7: 'saat|sat',
+  0: 'zero|shunya', 1: 'ek', 2: 'do', 3: 'teen', 4: 'char|chaar', 5: 'paanch|panch', 6: 'chhe|chhah|chah|che', 7: 'saat|sat',
   8: 'aath|ath', 9: 'nau', 10: 'das', 11: 'gyarah|gyaarah|igyarah', 12: 'barah|baarah', 13: 'terah|tehrah', 14: 'chaudah|chaudha',
   15: 'pandrah|pandra', 16: 'solah|sola', 17: 'satrah|satra', 18: 'atharah|athara|atharah', 19: 'unnis|unnees|unis',
   20: 'bees', 21: 'ikkis|ekkis', 22: 'baais|bais', 23: 'teis|teyis', 24: 'chaubis|chaubees', 25: 'pachchis|pachis|pachchees|pacchis',

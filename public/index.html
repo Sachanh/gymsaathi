@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e1116">
+  <title>GymSaathi — बोलो, ट्रेन करो</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🏋️%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo">🏋️</span>
+      <div><h1>GymSaathi</h1><p>बोलो, ट्रेन करो · Voice-first</p></div>
+    </div>
+    <div class="top-right">
+      <select id="langSel" aria-label="Language" title="Speech language">
+        <option value="auto">Auto</option>
+        <option value="hi">हिं</option>
+        <option value="en">EN</option>
+      </select>
+      <span id="aiChip" class="chip subtle" title="Optional LLM assist">…</span>
+    </div>
+  </header>
+
+  <main>
+    <section id="view-talk" class="view active">
+      <div id="profileCard" class="card profile" hidden></div>
+      <div id="chat" class="chat" aria-live="polite"></div>
+      <div id="chips" class="chips"></div>
+    </section>
+
+    <section id="view-match" class="view">
+      <div class="view-head"><h2>आपके मैच · Your matches</h2><button id="speakMatches" class="ghost">🔊 सुनाओ</button></div>
+      <div id="matchList" class="list"><p class="empty">पहले प्रोफ़ाइल बनाइए — बोलकर या टाइप करके।</p></div>
+    </section>
+
+    <section id="view-log" class="view">
+      <div class="stats" id="stats"></div>
+      <div id="nudge" class="nudge" hidden></div>
+      <div class="view-head"><h2>आज का लॉग · Today</h2></div>
+      <div id="logList" class="list"><p class="empty">बोलिए: “बेंच प्रेस 40 किलो 10 रेप्स”</p></div>
+    </section>
+  </main>
+
+  <div class="dock">
+    <div id="status" class="status">माइक दबाइए और बोलिए · Tap the mic and speak</div>
+    <form id="form" class="row" autocomplete="off">
+      <button type="button" id="mic" class="mic" aria-label="Speak" title="Speak">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2z"/></svg>
+      </button>
+      <input id="text" type="text" inputmode="text" placeholder="या यहाँ टाइप करें… / or type here" enterkeyhint="send">
+      <button class="send" aria-label="Send" title="Send">➤</button>
+    </form>
+    <label class="hf"><input type="checkbox" id="handsfree" checked> Hands-free: बोलने के बाद माइक अपने-आप खुलेगा</label>
+  </div>
+
+  <nav class="tabs">
+    <button data-view="talk" class="active">💬<span>बातचीत</span></button>
+    <button data-view="match">🤝<span>मैच</span></button>
+    <button data-view="log">🔥<span>लॉग</span><i id="logBadge" hidden></i></button>
+  </nav>
+
+  <script src="app.js"></script>
+</body>
+</html>

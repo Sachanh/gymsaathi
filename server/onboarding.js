@@ -89,8 +89,10 @@ function findArea(rom) {
 
 function findTime(text) {
   const m = text.match(/\b(\d{1,2})(?:[:.](\d{2}))?\s*(?:baje|bje|bajey|baj|am|pm|a m|p m|o'?clock|oclock)\b/) || text.match(/\b(\d{1,2}):(\d{2})\b/);
-  const period = /(subah|subha|sabah|savere|savera|morning|\bam\b|a m\b)/.test(text) ? 'am'
-    : /(shaam|sham|sandhya|evening|\bpm\b|p m\b)/.test(text) ? 'pm'
+  const ap = text.match(/\d\s*(a|p) ?m\b/);
+  const period = ap ? (ap[1] === 'a' ? 'am' : 'pm')
+    : /(subah|subha|sabah|savere|savera|morning)/.test(text) ? 'am'
+    : /(shaam|sham|sandhya|evening)/.test(text) ? 'pm'
     : /(raat|rat\b|night)/.test(text) ? 'night'
     : /(dopahar|dophar|dupahar|afternoon|lunch time)/.test(text) ? 'noon' : null;
   if (!m) {

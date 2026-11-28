@@ -1,0 +1,16 @@
+# `docker compose up` -> http://localhost:3000   (no .env, no secret keys required)
+services:
+  gymsaathi:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      # Optional: leave unset for the built-in rule-based Hinglish parser.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+    volumes:
+      - gymsaathi-data:/data
+    restart: unless-stopped
+
+volumes:
+  gymsaathi-data:
