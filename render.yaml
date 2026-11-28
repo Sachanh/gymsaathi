@@ -1,0 +1,20 @@
+# Render Blueprint: deploys GymSaathi from the Dockerfile on the free plan.
+# Dashboard: New > Blueprint > pick this repo. No secrets needed.
+services:
+  - type: web
+    name: gymsaathi
+    runtime: docker
+    plan: free
+    region: singapore          # closest Render region to India
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit  # redeploy on every push to the linked branch
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TZ_OFFSET_MIN
+        value: "330"
+      # Optional LLM assist. Left out on purpose: the app runs without any key.
+      # - key: GROQ_API_KEY
+      #   sync: false

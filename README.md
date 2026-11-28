@@ -17,13 +17,20 @@ Typing "bench press, 3 sets, 12 reps, 40 kg" between sets is impractical; *sayin
 ## Run it (no keys, no .env)
 
 ```bash
+git clone https://github.com/Sachanh/gymsaathi.git
+cd gymsaathi
 docker compose up --build        # → http://localhost:3000
 ```
+
+Needs Docker with Compose v2 (Docker Desktop, or Docker Engine + the compose plugin). The first build takes about a minute. Stop with `Ctrl+C`; `docker compose down -v` also wipes the saved data volume.
 
 No API keys are needed. Open it in **Chrome / Edge** (Android or desktop) for the microphone; every voice action also has a text box right next to the mic, so it also works in any other browser.
 
 Without Docker: `npm install && npm start` (Node ≥ 18) → http://localhost:3000.
-Tests: `npm test` (23 tests). Curl smoke test against a running instance: `bash scripts/smoke.sh`.
+Tests: `npm test` (24 tests). Curl smoke test against a running instance: `bash scripts/smoke.sh`.
+
+> **Live demo:** _add the public URL here once deployed_ (see [docs/DEPLOY.md](docs/DEPLOY.md) to host your own copy).
+> On the free host the first visit after a long idle can take about a minute to wake up, and profiles you create are reset when it restarts. The 22 seeded profiles are always there.
 
 > Mic permission: browsers allow it on `localhost` or HTTPS. For a phone, open the app through an HTTPS tunnel/host.
 

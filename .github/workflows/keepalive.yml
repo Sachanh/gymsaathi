@@ -1,0 +1,14 @@
+# Optional: pings the live demo so the free Render instance rarely goes to sleep.
+# Setup: repo Settings > Secrets and variables > Actions > Variables > add LIVE_URL
+# (for example https://gymsaathi.onrender.com). Does nothing if LIVE_URL is unset.
+name: keepalive
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    if: ${{ vars.LIVE_URL != '' }}
+    steps:
+      - run: curl -fsS --retry 3 --max-time 90 "${{ vars.LIVE_URL }}/api/health"
