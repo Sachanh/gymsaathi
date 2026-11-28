@@ -1,0 +1,16 @@
+{
+  "name": "gymsaathi",
+  "version": "0.1.0",
+  "description": "GymSaathi - voice-first (Hindi/Hinglish/English) gym buddy matching, peer coaching and hands-free workout logging",
+  "main": "server/index.js",
+  "license": "MIT",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test test/",
+    "smoke": "bash scripts/smoke.sh"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  }
+}
