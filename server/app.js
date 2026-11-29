@@ -48,18 +48,32 @@ function cleanProfile(b, repo, userId) {
   return f;
 }
 
+/** What would make this profile feel finished? Shown as a friendly checklist, never blocks anything. */
+const completeness = (u) => {
+  const items = [
+    ['avatar', 'Add a profile photo', !!u.avatarUrl], ['bio', 'Write a short bio', !!(u.bio && u.bio.trim())],
+    ['gym', 'Add your gym', !!u.gym], ['area', 'Add your area', !!u.area], ['money', 'Set a budget or coaching rate', !!(u.budget || u.coachRate)],
+  ];
+  const done = items.filter((i) => i[2]).length;
+  return { percent: Math.round(((done + 3) / (items.length + 3)) * 100), missing: items.filter((i) => !i[2]).map(([key, label]) => ({ key, label })) };
+};
+const WALK_KEYS = ['feed', 'match', 'log', 'profile', 'mic', 'tour'];
+
 const publicUser = (u) => { if (!u) return null; const { lastMatches, pending, guest, hidden, ...pub } = u; return pub; };
 const publicAuthor = (u) => ({ id: u.id, name: u.name || 'Member', username: u.username || null, avatarUrl: u.avatarUrl || null, level: u.level || null, city: u.city || null, isCoach: !!(u.offersCoaching || u.coachRate) });
 
 function createApp({ dataFile, llmClient = llm, env = process.env, fetchImpl } = {}) {
   const sbUrl = env.SUPABASE_URL, sbKey = env.SUPABASE_ANON_KEY;
   const supabaseMode = !!(sbUrl && sbKey);
+  // Demo community (fake profiles + posts) exists only in local mode, so judges' `docker compose up` is not empty.
+  // Supabase mode never shows it. Set DEMO_DATA=false to start local mode empty too.
+  const demo = !supabaseMode && !/^(false|0|off|no)$/i.test(String(env.DEMO_DATA ?? 'true').trim());
   const store = new Store(dataFile);
   const uploadDir = path.join(dataFile ? path.dirname(dataFile) : fs.mkdtempSync(path.join(os.tmpdir(), 'gs-up-')), 'uploads');
   const localRepo = new LocalRepo(store, { uploadDir });
   const localAuth = new LocalAuth(store);
   const sbAuth = supabaseMode ? new SupabaseAuth({ url: sbUrl, anonKey: sbKey, fetchImpl }) : null;
-  const assistant = createAssistant({ llmClient });
+  const assistant = createAssistant({ llmClient, demo });
   const seedLikes = new Map(); // seeded demo posts: likes live in memory only
 
   const app = express();
@@ -113,14 +127,14 @@ function createApp({ dataFile, llmClient = llm, env = process.env, fetchImpl } =
       }
       const { authorRow, ...rest } = p;
       const set = seedLikes.get(p.id);
-      view.push({ ...rest, author, likes: p.likes + (p.seeded && set ? set.size : 0), liked: p.seeded ? !!(set && viewerId && set.has(viewerId)) : p.liked });
+      view.push({ ...rest, demo: !!p.seeded, author, likes: p.likes + (p.seeded && set ? set.size : 0), liked: p.seeded ? !!(set && viewerId && set.has(viewerId)) : p.liked });
     }
     return view;
   }
 
   async function buildFeed(repo, { viewerId, authorId, kind, limit = 30 }) {
     const real = await repo.listPosts({ authorId, viewerId, limit });
-    const seeded = seedPosts().filter((p) => (!authorId || p.userId === authorId));
+    const seeded = !demo ? [] : seedPosts().filter((p) => (!authorId || p.userId === authorId));
     const all = [...real, ...seeded].filter((p) => !kind || p.kind === kind)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
     return presentPosts(repo, all, viewerId);
@@ -129,16 +143,17 @@ function createApp({ dataFile, llmClient = llm, env = process.env, fetchImpl } =
   // ---------- routes ----------
   app.get('/api/health', (req, res) => {
     const p = llm.provider();
-    res.json({ ok: true, mode: supabaseMode ? 'supabase' : 'local', llm: { enabled: !!p, provider: p ? p.name : null, note: p ? null : 'AI key not set, using built-in Hinglish parser' }, users: store.allUsers().length, seededProfiles: SEED.length });
+    res.json({ ok: true, mode: supabaseMode ? 'supabase' : 'local', llm: { enabled: !!p, provider: p ? p.name : null, note: p ? null : 'AI key not set, using built-in Hinglish parser' }, users: store.allUsers().length, seededProfiles: demo ? SEED.length : 0, demoData: demo });
   });
 
   app.get('/api/config', wrap(async (req, res) => {
     const p = llm.provider();
     res.json({
       mode: supabaseMode ? 'supabase' : 'local',
+      demoData: demo,
       supabase: supabaseMode ? { url: sbUrl, anonKey: sbKey } : null,
       providers: supabaseMode ? await sbAuth.providers() : { email: false, google: false },
-      local: supabaseMode ? null : { demo: true },
+      local: supabaseMode ? null : { demo },
       llm: { enabled: !!p, provider: p ? p.name : null },
     });
   }));
@@ -149,7 +164,7 @@ function createApp({ dataFile, llmClient = llm, env = process.env, fetchImpl } =
   const authReply = (res, r) => (r.error ? res.status(r.error === 'bad_credentials' ? 401 : 400).json(r) : res.json({ token: r.token, user: publicUser(r.user) }));
   app.post('/api/auth/signup', localOnly, limiter, (req, res) => authReply(res, localAuth.signup(req.body || {})));
   app.post('/api/auth/login', localOnly, limiter, (req, res) => authReply(res, localAuth.login(req.body || {})));
-  app.post('/api/auth/demo', localOnly, limiter, (req, res) => authReply(res, localAuth.demo()));
+  app.post('/api/auth/demo', localOnly, (req, res, next) => (demo ? next() : res.status(404).json({ error: 'not_found' })), limiter, (req, res) => authReply(res, localAuth.demo()));
   app.post('/api/auth/logout', localOnly, (req, res) => { const m = /^Bearer (.+)$/.exec(req.headers.authorization || ''); if (m) localAuth.logout(m[1]); res.json({ ok: true }); });
 
   app.get('/api/me', wrap(async (req, res) => {
@@ -163,6 +178,9 @@ function createApp({ dataFile, llmClient = llm, env = process.env, fetchImpl } =
       user: user ? publicUser(user) : null, profileComplete: complete,
       suggest: { name: (ctx.meta && (ctx.meta.full_name || ctx.meta.name)) || (ctx.email ? ctx.email.split('@')[0] : null), avatarUrl: (ctx.meta && (ctx.meta.avatar_url || ctx.meta.picture)) || null },
       stats: complete ? { ...(await repo.profileStats(ctx.userId)), streak: (await summarize(repo, ctx.userId)).streak } : null,
+      walkthrough: complete ? (await repo.getState(ctx.userId)).walkthrough : {},
+      completeness: complete ? completeness(user) : null,
+      demoData: demo,
     });
   }));
 
@@ -189,6 +207,22 @@ function createApp({ dataFile, llmClient = llm, env = process.env, fetchImpl } =
     const fields = cleanProfile(req.body || {}, repo, ctx.userId);
     if (!Object.keys(fields).length) return res.status(400).json({ error: 'nothing_to_update', message: 'No valid fields' });
     res.json({ user: publicUser(await saveProfileFor(ctx, repo, fields)) });
+  }));
+
+  /** First-run walkthrough state, stored per signed-in user (seen coach marks). `reset` replays everything. */
+  app.get('/api/walkthrough', wrap(async (req, res) => {
+    const s = await session(req, res); if (!s) return;
+    res.json({ walkthrough: (await s.repo.getState(s.uid)).walkthrough, keys: WALK_KEYS });
+  }));
+  app.post('/api/walkthrough', wrap(async (req, res) => {
+    const s = await session(req, res); if (!s) return;
+    const b = req.body || {};
+    let wt = { ...(await s.repo.getState(s.uid)).walkthrough };
+    if (b.reset === true) wt = {};
+    if (b.skipAll === true) wt = Object.fromEntries(WALK_KEYS.map((k) => [k, true]));
+    for (const k of [].concat(b.seen || [])) if (WALK_KEYS.includes(k)) wt[k] = true;
+    await s.repo.patchState(s.uid, { walkthrough: wt });
+    res.json({ walkthrough: wt });
   }));
 
   app.post('/api/onboarding', wrap(async (req, res) => {
@@ -304,7 +338,7 @@ function createApp({ dataFile, llmClient = llm, env = process.env, fetchImpl } =
   app.post('/api/posts/:id/like', wrap(async (req, res) => {
     const s = await session(req, res); if (!s) return;
     const id = req.params.id;
-    if (seedPosts().some((p) => p.id === id)) { // demo content: in-memory likes
+    if (demo && seedPosts().some((p) => p.id === id)) { // demo content: in-memory likes
       const set = seedLikes.get(id) || new Set(); seedLikes.set(id, set);
       const liked = !set.has(s.uid); if (liked) set.add(s.uid); else set.delete(s.uid);
       const base = seedPosts().find((p) => p.id === id).likes;
@@ -318,7 +352,7 @@ function createApp({ dataFile, llmClient = llm, env = process.env, fetchImpl } =
     const ctx = await identify(req);
     const repo = repoFor(ctx);
     const id = req.params.id;
-    const seed = SEED.find((p) => p.id === id);
+    const seed = demo ? SEED.find((p) => p.id === id) : null;
     const user = seed ? { ...seed } : await repo.getProfile(id);
     if (!user) return res.status(404).json({ error: 'not found' });
     const posts = await buildFeed(repo, { viewerId: ctx.userId, authorId: id, limit: 60 });
@@ -338,6 +372,7 @@ function createApp({ dataFile, llmClient = llm, env = process.env, fetchImpl } =
 
   app.store = store;
   app.mode = supabaseMode ? 'supabase' : 'local';
+  app.demo = demo;
   return app;
 }
 

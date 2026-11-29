@@ -1,6 +1,7 @@
 /* Log tab: today's workouts + meals, share, and the live-session screen. */
 import { h, icon, toast, openSheet, clear } from './ui.js';
 import { api, state } from './state.js';
+import { art, tilt, countUp, emptyState } from './art.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 const mmss = (s) => `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
@@ -17,22 +18,22 @@ export function renderLog(root, { openComposer, openSession }) {
   }
   function draw() {
     if (!sum) return;
-    stats.replaceChildren(h('div', { class: 'stat-row', style: 'grid-template-columns:repeat(4,1fr)' },
-      h('div', { class: 'card stat', style: 'margin:0;box-shadow:var(--shadow)' }, h('b', {}, String(sum.streak.current)), h('small', {}, 'streak')),
-      h('div', { class: 'card stat', style: 'margin:0;box-shadow:var(--shadow)' }, h('b', {}, String(sum.sets)), h('small', {}, 'sets')),
-      h('div', { class: 'card stat', style: 'margin:0;box-shadow:var(--shadow)' }, h('b', {}, String(Math.round(sum.volumeKg))), h('small', {}, 'kg')),
-      h('div', { class: 'card stat', style: 'margin:0;box-shadow:var(--shadow)' }, h('b', {}, String(sum.kcal)), h('small', {}, 'kcal'))));
+    const stat = (n, label, flame) => { const b = h('b', {}); countUp(b, n); return h('div', { class: 'card stat', style: 'margin:0' }, b, h('small', {}, label)); };
+    stats.replaceChildren(h('div', { class: 'stat-row four' }, stat(sum.streak.current, 'streak', true), stat(sum.sets, 'sets'), stat(Math.round(sum.volumeKg), 'kg'), stat(sum.kcal, 'kcal')));
+    heroStreak.textContent = String(sum.streak.current);
     clear(list);
     const items = tab === 'workouts' ? sum.workouts : sum.meals;
-    if (!items.length) list.append(h('div', { class: 'empty card' }, tab === 'workouts' ? 'No sets logged today. Tap the mic and say "bench press 40 kilo 10 reps".' : 'No meals logged. Say "aaj 2 roti dal khaya".'));
+    if (!items.length) list.append(emptyState(tab === 'workouts'
+      ? { img: 'dumbbell', title: 'No sets logged yet', body: 'Tap the mic and say "bench press 40 kilo 10 reps". Hands-free, between sets.', actions: [h('button', { class: 'btn sm', onclick: openSession }, icon('play'), 'Start a session')] }
+      : { img: 'kettlebell', title: 'No meals logged', body: 'Say "aaj 2 roti dal khaya" and kcal and protein are counted for you.' }));
     items.forEach((l) => list.append(tab === 'workouts' ? row(l, l.label || l.name, l.volumeKg ? `${l.volumeKg} kg volume` : null) : row(l, l.label || 'Meal', `${l.kcal || 0} kcal, ${l.protein || 0} g protein`)));
     if (tab === 'workouts' && sum.workouts.length) list.append(h('button', { class: 'btn block', onclick: () => openComposer('workout', null) }, icon('send'), 'Share today\'s workout'));
   }
+  const heroStreak = h('b', {}, '0');
+  const hero = tilt(h('div', { class: 'card hero-card orange log-hero' }, art('kettlebell', 'hero-art float'),
+    h('div', { class: 'hero-copy' }, h('span', { class: 'tag glass' }, h('img', { class: 'mini3d inline', src: 'img/flame.webp', alt: '' }), heroStreak, ' day streak'), h('h3', {}, 'Ready to lift?'), h('p', {}, 'Start a session: timer on, sets logged by voice.'), h('button', { class: 'btn white sm', onclick: openSession }, icon('play'), 'Start session'))));
   async function load() { try { const r = await api('/api/log'); sum = r.summary; draw(); } catch { list.replaceChildren(h('div', { class: 'empty card' }, 'Could not load your log.')); } }
-  root.append(h('h1', { class: 'hero' }, 'Every Rep', h('b', {}, 'Counts')), pills,
-    h('div', { class: 'card plan', style: 'margin-top:14px' },
-      h('div', { class: 'art' }, icon('dumbbell')),
-      h('div', {}, h('span', { class: 'tag soft' }, 'Live'), h('h3', {}, 'Start a session'), h('p', {}, 'Timer on, hands-free logging with your voice.'), h('button', { class: 'btn sm', onclick: openSession }, icon('play'), 'Start'))),
+  root.append(h('h1', { class: 'hero' }, 'Every Rep', h('b', {}, 'Counts')), hero, pills,
     h('div', { class: 'section' }, h('h2', {}, 'Today'), h('span', { class: 'link' }, sum ? sum.day : '')), stats, list);
   drawPills(); list.append(h('div', { class: 'spinner' })); load();
   return { reload: load, setSummary: (s) => { sum = s; draw(); } };
@@ -63,7 +64,7 @@ export function openSession({ onMic, onFinish, getSummary }) {
   wrap.append(
     h('div', { class: 'session-art' },
       h('div', { class: 'session-top' }, h('button', { class: 'round-btn glass', 'aria-label': 'Close', onclick: sheet.close }, icon('back')), h('h3', { style: 'color:#fff' }, 'Live session'), h('span', { class: 'round-btn glass' }, icon('flame'))),
-      timer, what),
+      art('dumbbell', 'session-deco float'), timer, what),
     h('div', { class: 'glass-panel' }, h('div', { class: 'grab' }), thumbs, slider, h('div', { class: 'times' }, left, right),
       h('div', { class: 'controls' },
         h('button', { class: 'ghost-btn', 'aria-label': 'Log by voice', onclick: () => onMic(refresh) }, icon('mic')), playBtn,

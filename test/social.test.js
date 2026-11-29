@@ -146,6 +146,72 @@ test('computeStreak counts consecutive logged days', () => {
   assert.equal(computeStreak(logs, '2026-12-02').current, 0);
 });
 
+
+test.describe('demo data flag and walkthrough', () => {
+  let on, off, onT, offT;
+  const mkUser = async (app, name) => {
+    const anon = call(app.base());
+    const r = await anon('POST', '/api/auth/signup', { username: name, passcode: 'pass1234', name });
+    const c = call(app.base(), r.json.token);
+    await c('PUT', '/api/me', { city: 'Kanpur', goal: 'fitness', level: 'beginner', time: { hour: 19, minute: 0 }, budget: { amount: 500, per: 'month' } });
+    return c;
+  };
+  test.before(async () => {
+    on = boot(); off = boot({ env: { DEMO_DATA: 'false' } });
+    await Promise.all([on.ready, off.ready]);
+    onT = await mkUser(on, 'walker_on'); offT = await mkUser(off, 'walker_off');
+  });
+  test.after(() => { for (const a of [on, off]) { a.server.close(); fs.rmSync(a.dir, { recursive: true, force: true }); } });
+
+  test('local mode shows a clearly flagged demo community by default', async () => {
+    assert.equal((await call(on.base())('GET', '/api/config')).json.demoData, true);
+    const feed = (await onT('GET', '/api/feed')).json.posts;
+    assert.ok(feed.length >= 8 && feed.every((p) => p.demo === true));
+    const m = (await onT('GET', '/api/matches')).json.matches;
+    assert.ok(m.length >= 3 && m.every((x) => x.demo === true));
+    assert.equal((await call(on.base())('POST', '/api/auth/demo', {})).status, 200);
+  });
+
+  test('DEMO_DATA=false starts empty: no fake feed, matches, profiles or demo login', async () => {
+    assert.equal((await call(off.base())('GET', '/api/config')).json.demoData, false);
+    assert.deepEqual((await offT('GET', '/api/feed')).json.posts, []);
+    const m = await offT('GET', '/api/matches');
+    assert.deepEqual(m.json.matches, []); assert.match(m.json.speech, /Invite|बुलाइए/);
+    assert.equal((await offT('GET', '/api/profile/s01')).status, 404);
+    assert.equal((await call(off.base())('POST', '/api/auth/demo', {})).status, 404);
+    assert.equal((await call(off.base())('GET', '/api/health')).json.seededProfiles, 0);
+  });
+
+  test('two real users match each other when demo data is off', async () => {
+    const other = await mkUser(off, 'walker_two');
+    const m = (await offT('GET', '/api/matches')).json.matches;
+    assert.equal(m.length, 1); assert.equal(m[0].profile.username, 'walker_two'); assert.equal(m[0].demo, false);
+    assert.equal((await other('GET', '/api/matches')).json.matches[0].profile.username, 'walker_off');
+  });
+
+  test('walkthrough state is per user, validated, resettable', async () => {
+    assert.equal((await call(on.base())('GET', '/api/walkthrough')).status, 401);
+    assert.deepEqual((await onT('GET', '/api/me')).json.walkthrough, {});
+    const a = await onT('POST', '/api/walkthrough', { seen: ['feed', 'mic', 'bogus'] });
+    assert.deepEqual(a.json.walkthrough, { feed: true, mic: true });
+    assert.deepEqual((await onT('GET', '/api/me')).json.walkthrough, { feed: true, mic: true });
+    const other = await mkUser(on, 'walker_x');
+    assert.deepEqual((await other('GET', '/api/walkthrough')).json.walkthrough, {});
+    const all = await onT('POST', '/api/walkthrough', { skipAll: true });
+    assert.ok(['feed', 'match', 'log', 'profile', 'mic', 'tour'].every((k) => all.json.walkthrough[k] === true));
+    assert.deepEqual((await onT('POST', '/api/walkthrough', { reset: true })).json.walkthrough, {});
+    assert.deepEqual((await onT('GET', '/api/me')).json.walkthrough, {});
+  });
+
+  test('profile completeness suggests what to add and rises as it is filled', async () => {
+    const before = (await onT('GET', '/api/me')).json.completeness;
+    assert.ok(before.missing.some((i) => i.key === 'avatar') && before.percent < 100);
+    await onT('PUT', '/api/me', { bio: 'Lift and chai', gym: 'Iron House', area: 'Kakadeo' });
+    const after = (await onT('GET', '/api/me')).json.completeness;
+    assert.ok(after.percent > before.percent); assert.ok(!after.missing.some((i) => i.key === 'bio'));
+  });
+});
+
 test.describe('supabase mode (mocked HTTP)', () => {
   const calls = [];
   const USER = '11111111-1111-1111-1111-111111111111';
@@ -168,6 +234,19 @@ test.describe('supabase mode (mocked HTTP)', () => {
     assert.equal(r.json.mode, 'supabase'); assert.equal(r.json.supabase.anonKey, 'anon-key');
     assert.deepEqual(r.json.providers, { email: true, google: true });
     assert.equal(JSON.stringify(r.json).includes('service'), false);
+    assert.equal(r.json.demoData, false);
+  });
+
+  test('supabase mode never serves demo data, even if DEMO_DATA=true', async () => {
+    const mark = calls.length;
+    const sb = boot({ env: { SUPABASE_URL: 'https://x.supabase.co', SUPABASE_ANON_KEY: 'k', DEMO_DATA: 'true' }, fetchImpl }); await sb.ready;
+    try {
+      assert.equal(sb.server.listening, true);
+      assert.deepEqual((await call(sb.base())('GET', '/api/feed')).json.posts, []);
+      assert.equal((await call(sb.base())('GET', '/api/profile/s01')).status, 404);
+      assert.equal((await call(sb.base())('GET', '/api/config')).json.demoData, false);
+      assert.equal((await call(sb.base())('GET', '/api/health')).json.seededProfiles, 0);
+    } finally { calls.length = mark; sb.server.close(); fs.rmSync(sb.dir, { recursive: true, force: true }); }
   });
 
   test('local credential endpoints are disabled; tokens are verified with Supabase', async () => {

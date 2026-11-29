@@ -1,6 +1,7 @@
 /* Sign-in screen. Local mode: username + passcode (+ one-tap demo). Supabase mode: email magic link + Google (when enabled). */
 import { h, icon, clear } from './ui.js';
 import { api, state } from './state.js';
+import { art, tilt } from './art.js';
 
 const BAR = () => { const ns = 'http://www.w3.org/2000/svg'; const s = document.createElementNS(ns, 'svg'); s.setAttribute('viewBox', '0 0 200 80'); s.setAttribute('class', 'bar-art'); s.innerHTML = '<g fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round"><path d="M60 14v52M140 14v52M38 26v28M162 26v28M60 40h80"/></g>'; return s; };
 
@@ -11,9 +12,10 @@ export function renderLogin(root, { onAuthed }) {
   const body = h('div');
   const view = h('div', { class: 'login' },
     h('div', { class: 'brand' }, h('i', {}, icon('dumbbell')), 'GymSaathi'),
-    h('div', { class: 'login-hero' }, BAR(),
+    tilt(h('div', { class: 'login-hero' },
+      art('mic', 'lh-mic float'), art('dumbbell', 'lh-dumbbell float d2'), art('flame', 'lh-flame float d3'),
       h('div', { class: 'wave' }, ...Array.from({ length: 9 }, (_, i) => h('i', { style: `height:${10 + (i * 7) % 24}px` }))),
-      h('div', { class: 'say' }, '"Bench press 40 kilo 10 reps"')),
+      h('div', { class: 'say' }, '"Bench press 40 kilo 10 reps"')), 7),
     h('h1', { class: 'hero' }, 'Train Together,', h('b', {}, 'Just Say It')),
     body,
     h('p', { class: 'hint', style: 'text-align:center;margin-top:auto;padding-top:22px' }, 'Hindi, Hinglish or English. Your voice does the typing.'));

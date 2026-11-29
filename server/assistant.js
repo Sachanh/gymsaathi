@@ -17,15 +17,15 @@ const clean = (s) => String(s || '').slice(0, 400);
 const langOf = (u) => (u && u.language === 'en' ? 'en' : 'hi');
 const out = (msg, lang) => ({ speech: say(msg, lang), lang });
 
-function createAssistant({ llmClient = llm } = {}) {
-  const pool = async (repo) => [...SEED, ...(await repo.listProfiles()).filter((u) => u.level && u.city && u.time).map((u) => ({
+function createAssistant({ llmClient = llm, demo = false } = {}) {
+  const pool = async (repo) => [...(demo ? SEED : []), ...(await repo.listProfiles()).filter((u) => u.level && u.city && u.time).map((u) => ({
     ...u, name: u.name || `Member ${String(u.id).slice(-4)}`, area: u.area || u.city, offersCoaching: u.offersCoaching || !!u.coachRate,
   }))];
 
   function publicMatch(m, lang) {
     const p = m.profile;
     return {
-      id: m.id, kind: m.kind, score: m.score, reasons: m.reasons,
+      id: m.id, kind: m.kind, score: m.score, reasons: m.reasons, demo: !!p.seeded,
       reasonText: m.reasons.filter((r) => REASON[r]).map((r) => REASON[r][lang]),
       profile: { id: p.id, name: p.name, username: p.username, avatarUrl: p.avatarUrl, level: p.level, city: p.city, area: p.area, goal: p.goal, time: p.time, coachRate: p.coachRate, budget: p.budget, rating: p.rating, sessions: p.sessions, years: p.years, online: p.online, bio: p.bio },
     };

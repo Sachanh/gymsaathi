@@ -55,7 +55,7 @@ class SupabaseRepo {
   async getState(id) {
     const r = (await this.rest('GET', 'user_state', { query: `user_id=eq.${id}&select=data` }))[0];
     const d = (r && r.data) || {};
-    return { lastMatches: d.lastMatches || [], pending: d.pending || null };
+    return { lastMatches: d.lastMatches || [], pending: d.pending || null, walkthrough: d.walkthrough || {} };
   }
   async patchState(id, patch) {
     const cur = await this.getState(id);

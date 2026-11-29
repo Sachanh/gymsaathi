@@ -2,6 +2,7 @@
 import { h, icon, avatar, LABEL, fmtTime, toast, openSheet, sheetHead, shrinkImage, clear } from './ui.js';
 import { api, state, signOut } from './state.js';
 import { postCard } from './feed.js';
+import { art, tilt, countUp, emptyState, openInvite } from './art.js';
 
 function gridTile(p, open) {
   const t = h('button', { class: 'tile', 'aria-label': p.kind + ' post', onclick: () => open(p) });
@@ -14,15 +15,16 @@ export function profileCard(user, stats, { isMe, onEdit, onAvatar, extra }) {
   const wrap = h('div', { class: 'avatar-wrap' }, avatar(user, 'lg'));
   if (isMe) { const f = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: () => onAvatar(f.files[0]) }); wrap.append(f, h('button', { class: 'edit', 'aria-label': 'Change photo', onclick: () => f.click() }, icon('camera'))); }
   const chips = [user.level && LABEL.level[user.level], user.goal && LABEL.goal[user.goal], user.city && ((user.area ? user.area + ', ' : '') + user.city), user.time && fmtTime(user.time)].filter(Boolean);
+  const demoTag = user.seeded ? h('span', { class: 'tag demo' }, 'Demo profile') : null;
   return h('div', { class: 'card profile-card' }, wrap,
-    h('h2', {}, user.name || 'Member'), h('div', { class: 'handle' }, user.username ? '@' + user.username : ''),
+    h('h2', {}, user.name || 'Member'), h('div', { class: 'handle' }, user.username ? '@' + user.username : ''), demoTag,
     h('div', { class: 'chips' }, (user.offersCoaching || user.coachRate) ? h('span', { class: 'tag' }, 'Peer coach') : null, chips.map((c) => h('span', { class: 'tag soft' }, c))),
     user.bio ? h('p', { class: 'bio' }, user.bio) : null,
     user.gym ? h('div', { class: 'meta', style: 'justify-content:center;margin-bottom:12px' }, h('span', {}, icon('dumbbell'), user.gym)) : null,
     h('div', { class: 'stat-row' },
-      h('div', { class: 'stat' }, h('b', {}, String(stats.posts || 0)), h('small', {}, 'posts')),
-      h('div', { class: 'stat' }, h('b', {}, String(stats.likes || 0)), h('small', {}, 'likes')),
-      h('div', { class: 'stat' }, h('b', {}, String(stats.streak !== undefined ? (stats.streak.current ?? stats.streak) : 0)), h('small', {}, 'day streak'))),
+      h('div', { class: 'stat' }, countUp(h('b', {}), stats.posts || 0), h('small', {}, 'posts')),
+      h('div', { class: 'stat' }, countUp(h('b', {}), stats.likes || 0), h('small', {}, 'likes')),
+      h('div', { class: 'stat' }, countUp(h('b', {}), stats.streak !== undefined ? (stats.streak.current ?? stats.streak) : 0), h('small', {}, 'day streak'))),
     extra || null);
 }
 
@@ -31,7 +33,27 @@ function openPost(p, opts) {
   holder.append(sheetHead('Post', sheet.close), postCard(p, { ...opts, onDeleted: (id) => { sheet.close(); opts.onDeleted && opts.onDeleted(id); } }));
 }
 
-export function renderProfile(root, { onSignOut, onEdit, openComposer, refreshMe }) {
+const BADGES = [
+  { key: 'post', img: 'share', title: 'First post', test: (st) => (st.posts || 0) >= 1 },
+  { key: 's3', img: 'flame', title: '3 day streak', test: (st) => bestStreak(st) >= 3 },
+  { key: 's7', img: 'trophy', title: '7 day streak', test: (st) => bestStreak(st) >= 7 },
+  { key: 'coach', img: 'dumbbell', title: 'Peer coach', test: (st, u) => !!(u.offersCoaching || u.coachRate) },
+];
+const bestStreak = (st) => (st.streak && typeof st.streak === 'object' ? (st.streak.best || st.streak.current || 0) : st.streak || 0);
+
+function badgeShelf(stats, user) {
+  return h('div', { class: 'card' }, h('div', { class: 'section', style: 'margin:0 0 10px' }, h('h2', {}, 'Badges')),
+    h('div', { class: 'badges' }, BADGES.map((b) => { const on = b.test(stats, user); return h('div', { class: 'badge' + (on ? ' on' : ''), title: on ? 'Unlocked' : 'Locked' }, h('img', { src: `img/${b.img}.webp`, alt: '', loading: 'lazy' }), h('small', {}, b.title)); })));
+}
+
+function completeCard(c, onEdit) {
+  if (!c || !c.missing.length) return null;
+  return h('div', { class: 'card complete-card' }, h('div', { class: 'ring', style: `--p:${c.percent}` }, h('b', {}, c.percent + '%')),
+    h('div', { style: 'flex:1;min-width:0' }, h('b', { style: 'font-weight:600' }, 'Complete your profile'), h('p', { class: 'small muted', style: 'margin:2px 0 8px' }, 'Complete profiles get better matches.'),
+      h('div', { class: 'reasons', style: 'margin:0' }, c.missing.slice(0, 3).map((m) => h('button', { class: 'chipbtn', onclick: onEdit }, '+ ' + m.label.replace(/^Add (a |your )?/, '').replace(/^Write a /, '').replace(/^Set a /, ''))))));
+}
+
+export function renderProfile(root, { onSignOut, onEdit, openComposer, refreshMe, onReplay }) {
   const me = state.me; const box = h('div');
   const grid = h('div', { class: 'grid' });
   async function onAvatar(file) {
@@ -43,10 +65,12 @@ export function renderProfile(root, { onSignOut, onEdit, openComposer, refreshMe
     try {
       const r = await api('/api/profile/' + me.id);
       const stats = { ...r.stats, streak: state.stats ? state.stats.streak : 0 };
-      clear(box).append(profileCard(r.user, stats, { isMe: true, onAvatar,
-        extra: h('div', { style: 'display:flex;gap:10px;justify-content:center' }, h('button', { class: 'btn sm', onclick: onEdit }, icon('edit'), 'Edit profile'), h('button', { class: 'btn white sm', onclick: onSignOut }, icon('logout'), 'Sign out')) }));
+      clear(box).append(tilt(profileCard(r.user, stats, { isMe: true, onAvatar,
+        extra: h('div', { style: 'display:flex;gap:10px;justify-content:center;flex-wrap:wrap' }, h('button', { class: 'btn sm', onclick: onEdit }, icon('edit'), 'Edit profile'), h('button', { class: 'btn white sm', onclick: openInvite }, icon('users'), 'Invite'), h('button', { class: 'btn white sm', onclick: onSignOut }, icon('logout'), 'Sign out')) }), 5),
+        completeCard(state.completeness, onEdit), badgeShelf(stats, r.user),
+        h('button', { class: 'replay-tour', onclick: onReplay }, art('mic', 'mini'), h('span', {}, h('b', {}, 'Replay the walkthrough'), h('small', {}, 'Quick tour of voice, matching, logging and sharing'))));
       clear(grid);
-      if (!r.posts.length) grid.replaceWith(h('div', { class: 'empty card' }, 'Your posts will show up here.'));
+      if (!r.posts.length) grid.replaceWith(emptyState({ img: 'share', title: 'No posts yet', body: 'Your photos, routines and workouts will live here.', actions: [h('button', { class: 'btn sm', onclick: () => openComposer('photo', load) }, icon('camera'), 'Share a post')] }));
       r.posts.forEach((p) => grid.append(gridTile(p, (post) => openPost(post, { onDeleted: load }))));
     } catch { box.replaceChildren(h('div', { class: 'empty card' }, 'Could not load your profile.')); }
   }

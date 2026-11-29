@@ -12,6 +12,9 @@ services:
       # to Supabase (Auth, Postgres, Storage). Leave unset for the zero-config demo.
       SUPABASE_URL: ${SUPABASE_URL:-}
       SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:-}
+      # Local mode only: a clearly labelled demo community (fake profiles + posts) so the demo is not empty.
+      # Set DEMO_DATA=false to start empty. Ignored in Supabase mode, which never shows demo data.
+      DEMO_DATA: ${DEMO_DATA:-true}
     volumes:
       - gymsaathi-data:/data
     restart: unless-stopped

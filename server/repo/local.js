@@ -23,7 +23,7 @@ class LocalRepo {
     }
     return this.store.saveUser({ ...fields, id });
   }
-  async getState(id) { const u = this.store.getUser(id) || {}; return { lastMatches: u.lastMatches || [], pending: u.pending || null }; }
+  async getState(id) { const u = this.store.getUser(id) || {}; return { lastMatches: u.lastMatches || [], pending: u.pending || null, walkthrough: u.walkthrough || {} }; }
   async patchState(id, patch) { this.store.saveUser({ id, ...patch }); }
 
   async addLogs(userId, entries) { return this.store.addLogs(userId, entries); }

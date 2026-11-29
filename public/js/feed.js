@@ -2,6 +2,7 @@
 import { h, icon, avatar, timeAgo, LABEL, toast, openSheet, sheetHead, shrinkImage, clear } from './ui.js';
 import { api, state } from './state.js';
 import { dictate } from './voice.js';
+import { art, tilt, emptyState, openInvite, burst } from './art.js';
 
 const FILTERS = [['', 'All', 'home'], ['photo', 'Photos', 'image'], ['routine', 'Routines', 'list'], ['workout', 'Workouts', 'dumbbell']];
 
@@ -13,6 +14,7 @@ export function postCard(p, { onOpenAuthor, onDeleted } = {}) {
   const head = h('div', { class: 'post-head' },
     h('button', { class: 'round-btn', style: 'width:auto;height:auto;background:none;box-shadow:none;padding:0', onclick: () => onOpenAuthor && onOpenAuthor(a.id), 'aria-label': 'Open profile' }, avatar(a, 'sm')),
     h('div', { class: 'who' }, h('b', {}, a.name || 'Member'), h('small', {}, [authorLine(a), timeAgo(p.createdAt)].filter(Boolean).join(' · '))),
+    p.demo ? h('span', { class: 'tag demo', title: 'Sample post from the demo community' }, 'Demo') : null,
     h('span', { class: 'tag' }, { photo: 'Photo', routine: 'Routine', workout: 'Workout' }[p.kind]),
     mine ? h('button', { class: 'round-btn', style: 'width:34px;height:34px', 'aria-label': 'Delete post', onclick: async () => {
       if (!confirm('Delete this post?')) return;
@@ -27,7 +29,7 @@ export function postCard(p, { onOpenAuthor, onDeleted } = {}) {
   const likeBtn = h('button', { class: 'like' + (p.liked ? ' on' : ''), 'aria-pressed': String(!!p.liked) }, icon('heart'), h('span', {}, String(p.likes)));
   likeBtn.onclick = async () => {
     if (likeBtn.disabled) return; likeBtn.disabled = true;
-    try { const r = await api(`/api/posts/${p.id}/like`, { method: 'POST', body: {} }); p.liked = r.liked; p.likes = r.likes; likeBtn.classList.toggle('on', r.liked); likeBtn.setAttribute('aria-pressed', String(r.liked)); likeBtn.lastChild.textContent = String(r.likes); }
+    try { const r = await api(`/api/posts/${p.id}/like`, { method: 'POST', body: {} }); p.liked = r.liked; p.likes = r.likes; likeBtn.classList.toggle('on', r.liked); if (r.liked) burst(likeBtn.querySelector('svg'), ['♥', '♥', '✦']); likeBtn.setAttribute('aria-pressed', String(r.liked)); likeBtn.lastChild.textContent = String(r.likes); }
     catch { toast('Could not like that'); }
     likeBtn.disabled = false;
   };
@@ -72,12 +74,22 @@ export function renderFeed(root, { openAuthor, openComposer }) {
     try {
       const r = await api('/api/feed' + (kind ? '?kind=' + kind : ''));
       clear(list);
-      if (!r.posts.length) list.append(h('div', { class: 'empty card' }, 'Nothing here yet. Be the first to share.'));
-      for (const p of r.posts) list.append(postCard(p, { onOpenAuthor: openAuthor, onDeleted: (id) => list.querySelector(`[data-post="${id}"]`)?.remove() }));
+      if (!r.posts.length) list.append(emptyState({
+        img: 'share', title: kind ? 'Nothing in this filter yet' : 'The feed is waiting for you',
+        body: kind ? 'Share one and it will show up here.' : 'No posts yet. Share your first workout, routine or gym selfie, and invite your gym friends so they can cheer you on.',
+        actions: [h('button', { class: 'btn sm', onclick: () => openComposer(kind || 'photo', load) }, icon('camera'), 'Share first post'), h('button', { class: 'btn white sm', onclick: openInvite }, icon('users'), 'Invite friends')] }));
+      let i = 0;
+      for (const p of r.posts) { const c = postCard(p, { onOpenAuthor: openAuthor, onDeleted: (id) => list.querySelector(`[data-post="${id}"]`)?.remove() }); c.style.setProperty('--i', String(Math.min(i++, 7))); list.append(c); }
     } catch { list.replaceChildren(h('div', { class: 'empty card' }, 'Could not load the feed. Pull to retry.')); }
   }
-  root.append(h('h1', { class: 'hero' }, 'See What Your Crew', h('b', {}, 'Is Lifting')), pills,
-    h('div', { class: 'section' }, h('h2', {}, 'Fresh From The Crew'), h('button', { class: 'link', onclick: () => openComposer('photo', load) }, 'Share +')), list);
+  const quick = (k, label, ic) => h('button', { class: 'pill', onclick: () => openComposer(k, load) }, icon(ic), label);
+  const hero = tilt(h('div', { class: 'card hero-card' },
+    art('dumbbell', 'hero-art float'),
+    h('div', { class: 'hero-copy' }, h('span', { class: 'tag soft' }, 'Share'), h('h3', {}, 'What did you train today?'),
+      h('div', { class: 'composer-row' }, quick('photo', 'Photo', 'camera'), quick('routine', 'Routine', 'list'), quick('workout', 'Workout', 'dumbbell')))));
+  const demoNote = state.config && state.config.demoData ? h('div', { class: 'demo-note' }, h('span', { class: 'tag demo' }, 'Demo'), ' Sample community so the app is not empty. Real members show up here too.') : null;
+  root.append(h('h1', { class: 'hero' }, 'See What Your Crew', h('b', {}, 'Is Lifting')), hero, demoNote || '', pills,
+    h('div', { class: 'section' }, h('h2', {}, 'Fresh From The Crew'), h('button', { class: 'link', onclick: openInvite }, 'Invite +')), list);
   drawPills(); load();
   return { reload: load };
 }

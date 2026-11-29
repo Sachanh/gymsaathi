@@ -20,6 +20,9 @@ services:
       #   sync: false
       # - key: SUPABASE_ANON_KEY
       #   sync: false
+      # Demo community is local-mode only; Supabase mode never shows it.
+      # - key: DEMO_DATA
+      #   value: "false"
       # Optional LLM assist. Left out on purpose: the app runs without any key.
       # - key: GROQ_API_KEY
       #   sync: false
