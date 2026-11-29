@@ -1,6 +1,8 @@
 # GymSaathi 🏋️ — बोलो, ट्रेन करो
 
 **Voice-first gym buddy + peer-coaching marketplace for India.**
+
+**Live demo:** https://gymsaathi-3s9o.onrender.com (HTTPS, mic works in Chrome). It runs on a free Render instance that sleeps after 15 minutes idle, so the first load can take about a minute. Please wait for it to wake up.
 Built for the *Scaler × Wispr Flow — "India Runs on Voice"* hackathon, Round 2.
 Theme: **Livelihoods & small business** — experienced gym-goers earn ₹100–300 per session as *peer coaches*; beginners get cheap, local, human guidance in their own language.
 
@@ -29,8 +31,7 @@ No API keys are needed. Open it in **Chrome / Edge** (Android or desktop) for th
 Without Docker: `npm install && npm start` (Node ≥ 18) → http://localhost:3000.
 Tests: `npm test` (24 tests). Curl smoke test against a running instance: `bash scripts/smoke.sh`.
 
-> **Live demo:** _add the public URL here once deployed_ (see [docs/DEPLOY.md](docs/DEPLOY.md) to host your own copy).
-> On the free host the first visit after a long idle can take about a minute to wake up, and profiles you create are reset when it restarts. The 22 seeded profiles are always there.
+> Live demo: see the link at the top. Profiles you create on the free host are reset when it restarts; the 22 seeded profiles are always there. To host your own copy see [docs/DEPLOY.md](docs/DEPLOY.md).
 
 > Mic permission: browsers allow it on `localhost` or HTTPS. For a phone, open the app through an HTTPS tunnel/host.
 
