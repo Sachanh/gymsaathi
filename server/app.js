@@ -1,285 +1,334 @@
 'use strict';
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const express = require('express');
 const { Store } = require('./store');
 const SEED = require('./seed');
-const { prep, canon } = require('./text');
-const { parseProfile, mergeDraft, missingFields, classifyReply } = require('./onboarding');
-const { parseLog, describe, describeMeal } = require('./workout');
-const { rankMatches } = require('./matcher');
-const { M, REASON, say } = require('./i18n');
-const { summarize, bestWeight, chooseNudge } = require('./logbook');
+const { prep } = require('./text');
+const { parseProfile } = require('./onboarding');
+const { parseLog, describe } = require('./workout');
+const { M, say } = require('./i18n');
+const { summarize } = require('./logbook');
+const { createAssistant } = require('./assistant');
+const { LocalRepo } = require('./repo/local');
+const { SupabaseRepo } = require('./repo/supabase');
+const { LocalAuth, SupabaseAuth, rateLimiter, USERNAME_RE } = require('./auth');
+const { seedPosts } = require('./seedposts');
 const llm = require('./llm');
 
-const LOW_STT = 0.5; // browser speech-recognition confidence below this => ask before saving a log
+const GOALS = ['weight_loss', 'muscle_gain', 'strength', 'fitness'];
+const LEVELS = ['beginner', 'intermediate', 'experienced'];
+const KINDS = ['photo', 'routine', 'workout'];
+const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : undefined);
+const num = (v, lo, hi) => (typeof v === 'number' && isFinite(v) && v >= lo && v <= hi ? v : undefined);
 
-function createApp({ dataFile, llmClient = llm } = {}) {
+/** Whitelist-validate editable profile fields; returns only what is valid. */
+function cleanProfile(b, repo, userId) {
+  const f = {};
+  const set = (k, v) => { if (v !== undefined && v !== '') f[k] = v; };
+  if ('name' in b) set('name', str(b.name, 40));
+  if ('username' in b) { const u = str(b.username, 24); if (u && USERNAME_RE.test(u.toLowerCase())) f.username = u.toLowerCase(); }
+  if ('city' in b) set('city', str(b.city, 40));
+  if ('area' in b) set('area', str(b.area, 40));
+  if ('gym' in b) set('gym', str(b.gym, 60));
+  if ('bio' in b) f.bio = str(b.bio, 280) || '';
+  if (GOALS.includes(b.goal)) f.goal = b.goal;
+  if (LEVELS.includes(b.level)) f.level = b.level;
+  if (['hi', 'en'].includes(b.language)) f.language = b.language;
+  if (typeof b.offersCoaching === 'boolean') f.offersCoaching = b.offersCoaching;
+  if (b.time && num(b.time.hour, 0, 23) !== undefined) f.time = { hour: Math.floor(b.time.hour), minute: Math.floor(num(b.time.minute, 0, 59) || 0) };
+  if (b.budget && num(b.budget.amount, 0, 100000) !== undefined) f.budget = { amount: Math.round(b.budget.amount), per: b.budget.per === 'session' ? 'session' : 'month' };
+  if (b.budget === null) f.budget = null;
+  if (num(b.coachRate, 0, 10000) !== undefined) f.coachRate = Math.round(b.coachRate);
+  if (b.coachRate === null) f.coachRate = null;
+  if (num(b.years, 0, 60) !== undefined) f.years = b.years;
+  if (typeof b.avatarUrl === 'string' && b.avatarUrl && (repo.isOwnUpload(b.avatarUrl, userId) || /^https:\/\/[^\s"'<>]{4,300}$/.test(b.avatarUrl))) f.avatarUrl = b.avatarUrl;
+  if (b.avatarUrl === null) f.avatarUrl = null;
+  return f;
+}
+
+const publicUser = (u) => { if (!u) return null; const { lastMatches, pending, guest, hidden, ...pub } = u; return pub; };
+const publicAuthor = (u) => ({ id: u.id, name: u.name || 'Member', username: u.username || null, avatarUrl: u.avatarUrl || null, level: u.level || null, city: u.city || null, isCoach: !!(u.offersCoaching || u.coachRate) });
+
+function createApp({ dataFile, llmClient = llm, env = process.env, fetchImpl } = {}) {
+  const sbUrl = env.SUPABASE_URL, sbKey = env.SUPABASE_ANON_KEY;
+  const supabaseMode = !!(sbUrl && sbKey);
   const store = new Store(dataFile);
+  const uploadDir = path.join(dataFile ? path.dirname(dataFile) : fs.mkdtempSync(path.join(os.tmpdir(), 'gs-up-')), 'uploads');
+  const localRepo = new LocalRepo(store, { uploadDir });
+  const localAuth = new LocalAuth(store);
+  const sbAuth = supabaseMode ? new SupabaseAuth({ url: sbUrl, anonKey: sbKey, fetchImpl }) : null;
+  const assistant = createAssistant({ llmClient });
+  const seedLikes = new Map(); // seeded demo posts: likes live in memory only
+
   const app = express();
+  app.disable('x-powered-by');
   app.use(express.json({ limit: '50kb' }));
+  app.use('/uploads', (req, res, next) => { res.set('X-Content-Type-Options', 'nosniff'); next(); }, express.static(uploadDir, { maxAge: '7d', fallthrough: false }));
   app.use(express.static(path.join(__dirname, '..', 'public')));
 
-  const clean = (s) => String(s || '').slice(0, 400);
-  const pool = () => [...SEED, ...store.allUsers().filter((u) => u.level && u.city && u.time).map((u) => ({
-    ...u, name: u.name || `Member ${u.id.slice(-4)}`, area: u.area || u.city, offersCoaching: u.offersCoaching || !!u.coachRate,
-  }))];
-  const langOf = (u) => (u && u.language === 'en' ? 'en' : 'hi');
-  const out = (msg, lang) => ({ speech: say(msg, lang), lang });
+  const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => {
+    console.error(e);
+    if (e.code === 'username_taken') return res.status(409).json({ error: 'username_taken', message: 'That username is taken' });
+    return res.status(e.status && e.status < 500 ? e.status : 500).json({ error: 'server_error', message: 'Something went wrong', speech: say(M.unclear(), 'hi') });
+  });
 
-  // ---------- matching ----------
-  function publicMatch(m, lang) {
-    const p = m.profile;
-    return {
-      id: m.id, kind: m.kind, score: m.score, reasons: m.reasons,
-      reasonText: m.reasons.filter((r) => REASON[r]).map((r) => REASON[r][lang]),
-      profile: { id: p.id, name: p.name, level: p.level, city: p.city, area: p.area, goal: p.goal, time: p.time, coachRate: p.coachRate, budget: p.budget, rating: p.rating, sessions: p.sessions, years: p.years, online: p.online, bio: p.bio },
-    };
+  /** Who is calling? Bearer token first; in local mode, legacy anonymous guest ids still work (tests, curl). */
+  async function identify(req) {
+    const m = /^Bearer (.+)$/.exec(req.headers.authorization || '');
+    const token = m ? m[1] : null;
+    if (supabaseMode) {
+      const u = await sbAuth.verify(token);
+      return u ? { userId: u.id, token, email: u.email, meta: u.meta } : { token: null };
+    }
+    const uid = localAuth.userIdFor(token);
+    if (uid) return { userId: uid, token };
+    const gid = (req.body && req.body.userId) || req.query.userId;
+    const g = gid && store.getUser(gid);
+    return g && g.guest ? { userId: gid, guest: true } : {};
+  }
+  const repoFor = (ctx) => (supabaseMode ? new SupabaseRepo({ url: sbUrl, anonKey: sbKey, token: ctx.token, fetchImpl }) : localRepo);
+
+  /** Resolve caller + repo + profile, answering 401/404 itself when something is missing. */
+  async function session(req, res, { needProfile = true } = {}) {
+    const ctx = await identify(req);
+    if (!ctx.userId) { res.status(401).json({ error: 'auth_required', message: 'Please sign in' }); return null; }
+    const repo = repoFor(ctx);
+    const user = await repo.getProfile(ctx.userId);
+    if (needProfile && !(user && user.level)) { res.status(404).json({ error: 'profile_required', message: 'Create your profile first' }); return null; }
+    return { ctx, repo, user, uid: ctx.userId };
   }
 
-  function matchesFor(user) {
-    const lang = langOf(user);
-    const ranked = rankMatches(user, pool(), 5);
-    store.saveUser({ id: user.id, lastMatches: ranked.map((m) => m.id) });
-    const top = ranked.slice(0, 3);
-    if (!top.length) return { matches: [], ...out(M.noMatches(), lang) };
-    const lines = top.map((m, i) => M.matchLine(i + 1, m, lang));
-    const speech = [say(M.matchesIntro(top.length), lang), ...lines, say(M.connectPrompt(), lang)].join(' ');
-    return { matches: ranked.map((m) => publicMatch(m, lang)), speech, lang };
-  }
-
-  // ---------- onboarding ----------
-  const bareFallback = (field, text, rom) => {
-    const num = text.match(/\b(\d{1,5})\b/);
-    if (field === 'time' && num && Number(num[1]) <= 23) { const h = Number(num[1]); return { time: { hour: h >= 1 && h <= 9 ? h + 12 : h, minute: 0 } }; }
-    if (field === 'money' && num) return { budget: { amount: Number(num[1]), per: 'month' } };
-    if (field === 'city' && /^[a-z]{3,20}$/.test(rom)) return { city: rom[0].toUpperCase() + rom.slice(1) };
-    return {};
-  };
-
-  async function onboarding(body) {
-    const text = clean(body.text).trim();
-    const stage = body.stage === 'confirm' ? 'confirm' : 'collect';
-    let draft = body.draft && typeof body.draft === 'object' ? { ...body.draft } : {};
-    const lang0 = draft.language || 'hi';
-    if (!text) return { status: 'ask', draft, expectReply: true, ...out(M.greeting(), lang0) };
-
-    const { rom, text: ntext } = prep(text);
-    let parsed = parseProfile(text);
-    let aiUsed = false;
-    const keys = (o) => Object.keys(o).filter((k) => k !== 'language');
-
-    // Optional LLM fills in what the rules could not find (never overrides rule results).
-    if (llm.provider() && stage === 'collect' && missingFields(mergeDraft(draft, parsed).draft).length) {
-      const extra = await llmClient.extractProfile(text);
-      if (extra) { for (const k of Object.keys(extra)) if (parsed[k] === undefined) { parsed[k] = extra[k]; aiUsed = true; } }
-    }
-    // Bare answers to the question we just asked ("7", "Delhi", "500").
-    if (draft._asking && !keys(parsed).some((k) => (draft._asking === 'money' ? ['budget', 'coachRate'] : [draft._asking]).includes(k))) {
-      const cls = classifyReply(text);
-      if (cls.skip) draft.skipped = [...(draft.skipped || []), draft._asking];
-      else parsed = { ...bareFallback(draft._asking, ntext, rom), ...parsed };
-    }
-    // "200 rupaye per session" answered to a coach: that is a rate, not a budget.
-    if (draft.level && draft.level !== 'beginner' && !parsed.level && parsed.budget && !/budget|bajat|bajt/.test(rom)) {
-      parsed.coachRate = parsed.budget.amount; parsed.offersCoaching = true; delete parsed.budget;
-    }
-
-    const { draft: merged, changed } = mergeDraft(draft, parsed);
-    if (body.lang === 'en' || body.lang === 'hi') merged.language = body.lang; // explicit toggle in the UI wins
-    const lang = merged.language;
-
-    if (stage === 'confirm') {
-      if (changed.length) {
-        delete merged._asking;
-        return { status: 'confirm', draft: merged, changed, expectReply: true, speech: `${say(M.corrected(), lang)} ${say(M.readback(merged), lang)}`, lang, aiUsed };
+  // ---------- post presentation ----------
+  async function presentPosts(repo, posts, viewerId) {
+    const authors = new Map();
+    const view = [];
+    for (const p of posts) {
+      let author = p.authorRow;
+      if (!author) {
+        if (!authors.has(p.userId)) authors.set(p.userId, await repo.getProfile(p.userId));
+        const u = authors.get(p.userId);
+        author = u ? publicAuthor(u) : { id: p.userId, name: 'Member' };
       }
-      const cls = classifyReply(text);
-      if (cls.yes) {
-        const { _asking, skipped, ...profile } = merged;
-        const user = store.saveUser({ ...profile, id: body.userId, name: profile.name || null, createdAt: new Date().toISOString() });
-        const found = matchesFor(user);
-        return { status: 'saved', user, draft: merged, ...found, speech: say(M.saved(user), lang), matchesSpeech: found.speech, expectReply: true, lang };
-      }
-      if (cls.no) return { status: 'confirm', draft: merged, expectReply: true, ...out(M.askWrong(), lang) };
-      return { status: 'unclear', draft: merged, expectReply: true, ...out(M.unclear(), lang) };
+      const { authorRow, ...rest } = p;
+      const set = seedLikes.get(p.id);
+      view.push({ ...rest, author, likes: p.likes + (p.seeded && set ? set.size : 0), liked: p.seeded ? !!(set && viewerId && set.has(viewerId)) : p.liked });
     }
-
-    if (!changed.length && !(merged.skipped || []).length && !draft._asking) {
-      return { status: 'unclear', draft: merged, expectReply: true, ...out(M.unclear(), lang) };
-    }
-    if (!changed.length && draft._asking && (merged.skipped || []).length === (draft.skipped || []).length) {
-      return { status: 'unclear', draft: merged, expectReply: true, ...out(M.unclear(), lang) };
-    }
-    const missing = missingFields(merged);
-    if (missing.length) {
-      merged._asking = missing[0];
-      return { status: 'ask', draft: merged, changed, expectReply: true, aiUsed, ...out(M.ask(missing[0], merged.level), lang) };
-    }
-    delete merged._asking;
-    return { status: 'confirm', draft: merged, changed, expectReply: true, aiUsed, ...out(M.readback(merged), lang) };
+    return view;
   }
 
-  // ---------- connect ----------
-  const ORDINALS = [
-    [0, /\bp[ae]h?[ae]?l[eai]\b|\bfirst\b|\b1st\b|\btop\b|\bpahla\b|\b1\b/],
-    [1, /\bdusr[eai]\b|\bdoosr[eai]\b|\bsecond\b|\b2nd\b|\b2\b/],
-    [2, /\bt[ei]+sr[eai]\b|\bthird\b|\b3rd\b|\b3\b/],
-  ];
-
-  function connect(user, text) {
-    const lang = langOf(user);
-    const ids = user.lastMatches || [];
-    if (!ids.length) return { intent: 'connect', status: 'no_matches', expectReply: true, ...out(M.needMatchesFirst(), lang) };
-    const { text: nt } = prep(text);
-    const pooled = pool();
-    let target = null;
-    for (const id of ids.slice(0, 5)) { // by name
-      const p = pooled.find((x) => x.id === id);
-      if (p && p.name.toLowerCase().split(' ').some((part) => part.length > 2 && nt.split(' ').some((w) => canon(w) === canon(part)))) target = p;
-    }
-    if (!target) for (const [idx, re] of ORDINALS) if (re.test(nt) && ids[idx]) { target = pooled.find((x) => x.id === ids[idx]); break; }
-    if (!target) return { intent: 'connect', status: 'ambiguous', expectReply: true, ...out(M.whichOne(), lang) };
-    const conn = store.addConnection(user.id, target.id);
-    return { intent: 'connect', status: 'connected', connection: conn, target: publicMatch({ id: target.id, kind: 'peer', score: 0, reasons: [], profile: target }, lang).profile, expectReply: false, ...out(M.connected(target, conn.duplicate), lang) };
-  }
-
-  // ---------- logging ----------
-  async function logTurn(user, text, stt) {
-    const lang = langOf(user);
-    let r = parseLog(text);
-    let aiUsed = false;
-    if (!r.recognized && !r.incomplete.length && llm.provider()) {
-      const extra = await llmClient.extractLog(text);
-      if (extra) { r = { ...r, entries: extra.entries, meal: extra.meal, recognized: extra.entries.length + (extra.meal ? 1 : 0), confidence: 0.7 }; aiUsed = true; }
-    }
-    if (!r.recognized) {
-      if (r.incomplete.length) {
-        const ex = r.incomplete[0];
-        return { intent: 'log', status: 'needs_detail', expectReply: true, aiUsed, ...out(M.needDetail(describe(ex, lang)), lang) };
-      }
-      const msg = stt != null && stt < LOW_STT ? M.lowConfidence(text) : M.unclear();
-      return { intent: 'log', status: 'unclear', transcript: text, expectReply: true, aiUsed, ...out(msg, lang) };
-    }
-    const describeAll = (l) => [...r.entries.map((e) => describe(e, l)), ...(r.meal ? [describeMeal(r.meal, l)] : [])].join('; ');
-    if ((stt != null && stt < LOW_STT) || r.confidence < 0.6) {
-      store.saveUser({ id: user.id, pending: { entries: r.entries, meal: r.meal } });
-      return { intent: 'log', status: 'confirm', pending: { entries: r.entries, meal: r.meal }, expectReply: true, aiUsed, ...out(M.confirmLog(describeAll(lang)), lang) };
-    }
-    return commitLog(user, r.entries, r.meal, aiUsed);
-  }
-
-  function commitLog(user, entries, meal, aiUsed = false) {
-    const lang = langOf(user);
-    const priorWorkouts = store.userLogs(user.id).filter((l) => l.type === 'workout').length;
-    let pr = null;
-    const toSave = entries.map((e) => {
-      const { complete, guessed, ...rest } = e;
-      const prev = rest.weightKg ? bestWeight(store, user.id, rest.exerciseId) : 0;
-      const isPr = !!(rest.weightKg && prev && rest.weightKg > prev);
-      if (isPr) pr = rest;
-      return { ...rest, pr: isPr, label: describe(rest, lang) };
-    });
-    if (meal) toSave.push({ ...meal, label: describeMeal(meal, lang) });
-    const saved = store.addLogs(user.id, toSave);
-    store.saveUser({ id: user.id, pending: null });
-    const summary = summarize(store, user.id);
-    const descs = (l) => entries.map((e) => describe(e, l));
-    const nudge = chooseNudge({ lang, pr: !!pr, firstEver: priorWorkouts === 0 && entries.length > 0, streak: summary.streak.current, meal: !!meal && !entries.length, protein: summary.protein, seed: store.userLogs(user.id).length });
-    const body = entries.length
-      ? say(M.logged(descs(lang), summary), lang)
-      : say(M.loggedMeal(describeMeal(meal, lang), summary), lang);
-    const mealPart = entries.length && meal ? ` ${say(M.loggedMeal(describeMeal(meal, lang), summary), lang)}` : '';
-    return { intent: 'log', status: 'logged', entries: saved, summary, nudge, pr: !!pr, aiUsed, expectReply: false, speech: `${body}${mealPart} ${nudge.text}`, lang };
-  }
-
-  function undoLast(user) {
-    const lang = langOf(user);
-    const last = store.lastLog(user.id);
-    if (!last) return { intent: 'undo', status: 'empty', ...out(M.nothingToUndo(), lang) };
-    store.removeLog(user.id, last.id);
-    const d = last.type === 'workout' ? describe(last, lang) : describeMeal(last, lang);
-    return { intent: 'undo', status: 'removed', summary: summarize(store, user.id), ...out(M.undone(d), lang) };
-  }
-
-  async function command(body) {
-    const user = store.getUser(body.userId);
-    if (!user) return { status: 404, body: { error: 'unknown user' } };
-    const text = clean(body.text).trim();
-    const stt = typeof body.sttConfidence === 'number' ? body.sttConfidence : null;
-    const lang = langOf(user);
-    if (!text) return { body: { intent: 'none', status: 'unclear', expectReply: true, ...out(M.unclear(), lang) } };
-    const { rom, text: nt } = prep(text);
-
-    if (user.pending) { // a low-confidence log is waiting for yes/no
-      const cls = classifyReply(text);
-      const p = user.pending;
-      if (cls.yes) return { body: commitLog(user, p.entries, p.meal) };
-      if (cls.no) { store.saveUser({ id: user.id, pending: null }); return { body: { intent: 'log', status: 'discarded', expectReply: true, ...out(M.discarded(), lang) } }; }
-      store.saveUser({ id: user.id, pending: null });
-    }
-    if (/\b(?:undo|hatao|hata do|hatado|delete|remove|cancel)\b|galat\s+(?:log|entry)|last entry|pichla/.test(rom)) return { body: undoLast(user) };
-    if (/connect|kanekt|jodo|jodiye|judna|contact|request|bhejo|message/.test(rom)) return { body: connect(user, text) };
-    const wantsMatches = /\bmatch|saathi|buddy|\bcoach|\bdost\b|partner|suggest|recommend|dhundo|dhoondo|\bfind\b|\bshow\b.*\b(?:people|trainer)|trainer/.test(rom);
-    const logRead = parseLog(text);
-    if (wantsMatches && !logRead.recognized) return { body: { intent: 'matches', status: 'ok', expectReply: true, ...matchesFor(user) } };
-    if ((logRead.recognized || logRead.incomplete.length) || !/streak|summary|today|aaj ka|log dikhao|history|progress|status|kitna/.test(rom)) {
-      const r = await logTurn(user, text, stt);
-      if (r.status !== 'unclear' || !/streak|summary|today|log/.test(rom)) return { body: r };
-    }
-    const s = summarize(store, user.id);
-    return { body: { intent: 'summary', status: 'ok', summary: s, expectReply: false, ...out(M.summary(s), lang) } };
+  async function buildFeed(repo, { viewerId, authorId, kind, limit = 30 }) {
+    const real = await repo.listPosts({ authorId, viewerId, limit });
+    const seeded = seedPosts().filter((p) => (!authorId || p.userId === authorId));
+    const all = [...real, ...seeded].filter((p) => !kind || p.kind === kind)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
+    return presentPosts(repo, all, viewerId);
   }
 
   // ---------- routes ----------
-  const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => { console.error(e); res.status(500).json({ error: 'server_error', speech: say(M.unclear(), 'hi') }); });
-
   app.get('/api/health', (req, res) => {
     const p = llm.provider();
-    res.json({ ok: true, llm: { enabled: !!p, provider: p ? p.name : null, note: p ? null : 'AI key not set - using built-in Hinglish parser' }, users: store.allUsers().length, seededProfiles: SEED.length });
+    res.json({ ok: true, mode: supabaseMode ? 'supabase' : 'local', llm: { enabled: !!p, provider: p ? p.name : null, note: p ? null : 'AI key not set, using built-in Hinglish parser' }, users: store.allUsers().length, seededProfiles: SEED.length });
   });
-  app.get('/api/users/:id', (req, res) => {
-    const u = store.getUser(req.params.id);
-    if (!u) return res.status(404).json({ error: 'unknown user' });
-    const { pending, ...pub } = u;
-    res.json({ user: pub, ...out(M.welcomeBack(u), langOf(u)) });
-  });
-  app.post('/api/onboarding', wrap(async (req, res) => res.json(await onboarding(req.body || {}))));
-  app.get('/api/matches', wrap((req, res) => {
-    const u = store.getUser(req.query.userId);
-    if (!u) return res.status(404).json({ error: 'unknown user' });
-    res.json(matchesFor(u));
+
+  app.get('/api/config', wrap(async (req, res) => {
+    const p = llm.provider();
+    res.json({
+      mode: supabaseMode ? 'supabase' : 'local',
+      supabase: supabaseMode ? { url: sbUrl, anonKey: sbKey } : null,
+      providers: supabaseMode ? await sbAuth.providers() : { email: false, google: false },
+      local: supabaseMode ? null : { demo: true },
+      llm: { enabled: !!p, provider: p ? p.name : null },
+    });
   }));
-  app.post('/api/connect', wrap((req, res) => {
-    const u = store.getUser(req.body.userId);
-    const target = u && pool().find((p) => p.id === req.body.matchId);
-    if (!u || !target) return res.status(404).json({ error: 'unknown user or match' });
-    const conn = store.addConnection(u.id, target.id);
-    res.json({ status: 'connected', connection: conn, ...out(M.connected(target, conn.duplicate), langOf(u)) });
+
+  // Local auth (disabled in Supabase mode, where Supabase Auth owns identity).
+  const limiter = rateLimiter();
+  const localOnly = (req, res, next) => (supabaseMode ? res.status(404).json({ error: 'not_found' }) : next());
+  const authReply = (res, r) => (r.error ? res.status(r.error === 'bad_credentials' ? 401 : 400).json(r) : res.json({ token: r.token, user: publicUser(r.user) }));
+  app.post('/api/auth/signup', localOnly, limiter, (req, res) => authReply(res, localAuth.signup(req.body || {})));
+  app.post('/api/auth/login', localOnly, limiter, (req, res) => authReply(res, localAuth.login(req.body || {})));
+  app.post('/api/auth/demo', localOnly, limiter, (req, res) => authReply(res, localAuth.demo()));
+  app.post('/api/auth/logout', localOnly, (req, res) => { const m = /^Bearer (.+)$/.exec(req.headers.authorization || ''); if (m) localAuth.logout(m[1]); res.json({ ok: true }); });
+
+  app.get('/api/me', wrap(async (req, res) => {
+    const ctx = await identify(req);
+    if (!ctx.userId) return res.json({ authed: false, mode: supabaseMode ? 'supabase' : 'local' });
+    const repo = repoFor(ctx);
+    const user = await repo.getProfile(ctx.userId);
+    const complete = !!(user && user.level);
+    res.json({
+      authed: true, mode: supabaseMode ? 'supabase' : 'local', email: ctx.email || null,
+      user: user ? publicUser(user) : null, profileComplete: complete,
+      suggest: { name: (ctx.meta && (ctx.meta.full_name || ctx.meta.name)) || (ctx.email ? ctx.email.split('@')[0] : null), avatarUrl: (ctx.meta && (ctx.meta.avatar_url || ctx.meta.picture)) || null },
+      stats: complete ? { ...(await repo.profileStats(ctx.userId)), streak: (await summarize(repo, ctx.userId)).streak } : null,
+    });
   }));
-  app.post('/api/language', wrap((req, res) => {
-    const u = store.getUser(req.body.userId);
-    if (!u) return res.status(404).json({ error: 'unknown user' });
-    const language = req.body.language === 'en' ? 'en' : 'hi';
-    const saved = store.saveUser({ id: u.id, language });
-    res.json({ language: saved.language, ...out(M.welcomeBack(saved), language) });
+
+  async function saveProfileFor(ctx, repo, fields) {
+    const existing = await repo.getProfile(ctx.userId);
+    const suggestName = (ctx.meta && (ctx.meta.full_name || ctx.meta.name)) || (ctx.email ? ctx.email.split('@')[0] : null);
+    const f = { ...fields };
+    if (!existing || !existing.name) f.name = f.name || suggestName || 'Gym Saathi';
+    if (!existing && !f.avatarUrl && ctx.meta && (ctx.meta.avatar_url || ctx.meta.picture) && /^https:\/\//.test(ctx.meta.avatar_url || ctx.meta.picture)) f.avatarUrl = ctx.meta.avatar_url || ctx.meta.picture;
+    if (!(existing && existing.username) && !f.username) {
+      const base = (f.name || suggestName || 'saathi').toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 16) || 'saathi';
+      for (let i = 0; i < 4; i++) {
+        f.username = `${base}${Math.floor(100 + Math.random() * 900)}`;
+        try { return await repo.saveProfile(ctx.userId, f); } catch (e) { if (e.code !== 'username_taken') throw e; }
+      }
+    }
+    return repo.saveProfile(ctx.userId, f);
+  }
+
+  app.put('/api/me', wrap(async (req, res) => {
+    const ctx = await identify(req);
+    if (!ctx.userId) return res.status(401).json({ error: 'auth_required', message: 'Please sign in' });
+    const repo = repoFor(ctx);
+    const fields = cleanProfile(req.body || {}, repo, ctx.userId);
+    if (!Object.keys(fields).length) return res.status(400).json({ error: 'nothing_to_update', message: 'No valid fields' });
+    res.json({ user: publicUser(await saveProfileFor(ctx, repo, fields)) });
   }));
+
+  app.post('/api/onboarding', wrap(async (req, res) => {
+    const ctx = await identify(req);
+    const repo = repoFor(ctx);
+    const save = async (profile) => {
+      const fields = cleanProfile({ ...profile, offersCoaching: !!profile.offersCoaching }, repo, ctx.userId || '');
+      if (ctx.userId) return saveProfileFor(ctx, repo, fields);
+      if (supabaseMode) return null; // must sign in first
+      return store.saveUser({ ...profile, id: req.body.userId, name: profile.name || null, guest: true, createdAt: new Date().toISOString() });
+    };
+    res.json(await assistant.onboarding(repo, req.body || {}, { save }));
+  }));
+
+  app.get('/api/matches', wrap(async (req, res) => {
+    const s = await session(req, res); if (!s) return;
+    res.json(await assistant.matchesFor(s.repo, s.user));
+  }));
+
+  app.post('/api/connect', wrap(async (req, res) => {
+    const s = await session(req, res); if (!s) return;
+    const target = (await assistant.pool(s.repo)).find((p) => p.id === req.body.matchId);
+    if (!target) return res.status(404).json({ error: 'unknown match' });
+    const conn = await s.repo.addConnection(s.uid, target.id);
+    res.json({ status: 'connected', connection: conn, ...assistant.out(M.connected(target, conn.duplicate), assistant.langOf(s.user)) });
+  }));
+
   app.post('/api/command', wrap(async (req, res) => {
-    const r = await command(req.body || {});
-    res.status(r.status || 200).json(r.body);
+    const s = await session(req, res); if (!s) return;
+    res.json(await assistant.command(s.repo, s.user, req.body || {}));
   }));
-  app.get('/api/log', wrap((req, res) => {
-    const u = store.getUser(req.query.userId);
-    if (!u) return res.status(404).json({ error: 'unknown user' });
-    res.json({ summary: summarize(store, u.id), ...out(M.summary(summarize(store, u.id)), langOf(u)) });
+
+  app.get('/api/log', wrap(async (req, res) => {
+    const s = await session(req, res); if (!s) return;
+    const summary = await summarize(s.repo, s.uid);
+    res.json({ summary, ...assistant.out(M.summary(summary), assistant.langOf(s.user)) });
   }));
-  app.delete('/api/log/:id', wrap((req, res) => {
-    const gone = store.removeLog(req.query.userId, req.params.id);
+
+  app.delete('/api/log/:id', wrap(async (req, res) => {
+    const s = await session(req, res); if (!s) return;
+    const gone = await s.repo.removeLog(s.uid, req.params.id);
     if (!gone) return res.status(404).json({ error: 'not found' });
-    res.json({ removed: gone.id, summary: summarize(store, req.query.userId) });
+    res.json({ removed: gone.id, summary: await summarize(s.repo, s.uid) });
   }));
+
+  app.post('/api/language', wrap(async (req, res) => {
+    const s = await session(req, res); if (!s) return;
+    const language = req.body.language === 'en' ? 'en' : 'hi';
+    const saved = await s.repo.saveProfile(s.uid, { language });
+    res.json({ language: saved.language, ...assistant.out(M.welcomeBack(saved), language) });
+  }));
+
+  // ---------- media + feed ----------
+  app.post('/api/upload', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '4mb' }), wrap(async (req, res) => {
+    const ctx = await identify(req);
+    if (!ctx.userId) return res.status(401).json({ error: 'auth_required', message: 'Please sign in' });
+    if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(415).json({ error: 'unsupported_image', message: 'Send a JPEG, PNG or WebP image (max 4 MB)' });
+    const url = await repoFor(ctx).uploadImage(ctx.userId, req.body, req.headers['content-type']);
+    res.json({ url });
+  }));
+
+  app.get('/api/feed', wrap(async (req, res) => {
+    const ctx = await identify(req);
+    const kind = KINDS.includes(req.query.kind) ? req.query.kind : undefined;
+    const limit = Math.min(Number(req.query.limit) || 30, 60);
+    res.json({ posts: await buildFeed(repoFor(ctx), { viewerId: ctx.userId, authorId: req.query.authorId, kind, limit }) });
+  }));
+
+  /** Turn "Bench press 4x10 80kg" lines into structured routine exercises with the Hinglish parser. */
+  function parseRoutine(lines) {
+    return lines.slice(0, 12).map((l) => String(l).trim().slice(0, 120)).filter(Boolean).map((line) => {
+      const r = parseLog(line);
+      const e = r.entries[0] || r.incomplete[0];
+      return e ? { name: e.name, sets: e.sets, reps: e.reps, weightKg: e.weightKg, minutes: e.minutes, label: describe(e, 'en') } : { name: line, label: line };
+    });
+  }
+
+  app.post('/api/posts', wrap(async (req, res) => {
+    const s = await session(req, res); if (!s) return;
+    const b = req.body || {};
+    if (!KINDS.includes(b.kind)) return res.status(400).json({ error: 'invalid_kind', message: 'kind must be photo, routine or workout' });
+    const caption = str(b.caption, 600) || '';
+    const post = { kind: b.kind, caption, imageUrl: null, data: {} };
+    if (b.imageUrl) {
+      if (!s.repo.isOwnUpload(b.imageUrl, s.uid)) return res.status(400).json({ error: 'invalid_image', message: 'Upload the image through the app first' });
+      post.imageUrl = b.imageUrl;
+    }
+    if (b.kind === 'photo' && !post.imageUrl) return res.status(400).json({ error: 'image_required', message: 'Photo posts need a photo' });
+    if (b.kind === 'routine') {
+      const lines = Array.isArray(b.lines) ? b.lines : String(b.lines || '').split('\n');
+      const exercises = parseRoutine(lines);
+      if (!exercises.length) return res.status(400).json({ error: 'exercises_required', message: 'Add at least one exercise' });
+      post.data = { title: str(b.title, 60) || 'My Routine', minutes: num(b.minutes, 1, 300) || null, exercises };
+    }
+    if (b.kind === 'workout') {
+      const sum = await summarize(s.repo, s.uid);
+      if (!sum.workoutCount) return res.status(400).json({ error: 'no_workout_today', message: 'Log a workout today, then share it' });
+      post.data = {
+        volumeKg: sum.volumeKg, sets: sum.sets, streak: sum.streak.current, minutes: num(b.minutes, 1, 600) || null,
+        entries: sum.workouts.map((w) => ({ name: w.name, sets: w.sets, reps: w.reps, weightKg: w.weightKg, minutes: w.minutes, km: w.km, label: w.label, pr: !!w.pr })),
+      };
+    }
+    const id = await s.repo.createPost(s.uid, post);
+    res.status(201).json({ post: (await presentPosts(s.repo, [await s.repo.getPost(id, s.uid)], s.uid))[0] });
+  }));
+
+  app.delete('/api/posts/:id', wrap(async (req, res) => {
+    const s = await session(req, res, { needProfile: false }); if (!s) return;
+    if (!(await s.repo.deletePost(s.uid, req.params.id))) return res.status(404).json({ error: 'not found' });
+    res.json({ removed: req.params.id });
+  }));
+
+  app.post('/api/posts/:id/like', wrap(async (req, res) => {
+    const s = await session(req, res); if (!s) return;
+    const id = req.params.id;
+    if (seedPosts().some((p) => p.id === id)) { // demo content: in-memory likes
+      const set = seedLikes.get(id) || new Set(); seedLikes.set(id, set);
+      const liked = !set.has(s.uid); if (liked) set.add(s.uid); else set.delete(s.uid);
+      const base = seedPosts().find((p) => p.id === id).likes;
+      return res.json({ liked, likes: base + set.size });
+    }
+    if (!(await s.repo.getPost(id, s.uid))) return res.status(404).json({ error: 'not found' });
+    res.json(await s.repo.toggleLike(s.uid, id));
+  }));
+
+  app.get('/api/profile/:id', wrap(async (req, res) => {
+    const ctx = await identify(req);
+    const repo = repoFor(ctx);
+    const id = req.params.id;
+    const seed = SEED.find((p) => p.id === id);
+    const user = seed ? { ...seed } : await repo.getProfile(id);
+    if (!user) return res.status(404).json({ error: 'not found' });
+    const posts = await buildFeed(repo, { viewerId: ctx.userId, authorId: id, limit: 60 });
+    const stats = seed ? { posts: posts.length, likes: posts.reduce((s, p) => s + p.likes, 0) } : await repo.profileStats(id);
+    res.json({ user: publicUser(user), stats, posts, isMe: ctx.userId === id });
+  }));
+
   // Debug/dev helper: see exactly what the rule-based parsers extract.
   app.post('/api/parse', (req, res) => {
-    const text = clean(req.body && req.body.text);
+    const text = String((req.body && req.body.text) || '').slice(0, 400);
     const kind = req.body && req.body.kind === 'log' ? 'log' : 'profile';
     if (kind === 'profile') return res.json({ kind, text, normalized: prep(text).text, parsed: parseProfile(text) });
     const r = parseLog(text);
@@ -288,6 +337,7 @@ function createApp({ dataFile, llmClient = llm } = {}) {
   app.use('/api', (req, res) => res.status(404).json({ error: 'not found' }));
 
   app.store = store;
+  app.mode = supabaseMode ? 'supabase' : 'local';
   return app;
 }
 

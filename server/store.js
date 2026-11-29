@@ -13,7 +13,7 @@ const shiftDay = (day, delta) => new Date(Date.parse(day + 'T00:00:00Z') + delta
 class Store {
   constructor(file) {
     this.file = file;
-    this.data = { users: {}, logs: [], connections: [] };
+    this.data = { users: {}, logs: [], connections: [], accounts: {}, sessions: {}, posts: [], likes: [] };
     if (file && fs.existsSync(file)) {
       try { this.data = { ...this.data, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch (e) { console.warn('db unreadable, starting fresh:', e.message); }
     }
@@ -63,16 +63,18 @@ class Store {
   }
   userConnections(userId) { return this.data.connections.filter((c) => c.from === userId); }
 
-  /** Consecutive-day workout streak. Counts today, or ends yesterday if today has no workout yet. */
-  streak(userId, today = dayOf(new Date())) {
-    const days = new Set(this.userLogs(userId).filter((l) => l.type === 'workout').map((l) => l.day));
-    let cursor = days.has(today) ? today : shiftDay(today, -1);
-    let current = 0;
-    while (days.has(cursor)) { current += 1; cursor = shiftDay(cursor, -1); }
-    let best = 0, run = 0, prev = null;
-    [...days].sort().forEach((d) => { run = prev && shiftDay(prev, 1) === d ? run + 1 : 1; best = Math.max(best, run); prev = d; });
-    return { current, best, loggedToday: days.has(today) };
-  }
+  streak(userId, today = dayOf(new Date())) { return computeStreak(this.userLogs(userId), today); }
 }
 
-module.exports = { Store, dayOf, shiftDay };
+/** Consecutive-day workout streak. Counts today, or ends yesterday if today has no workout yet. */
+function computeStreak(logs, today = dayOf(new Date())) {
+  const days = new Set(logs.filter((l) => l.type === 'workout').map((l) => l.day));
+  let cursor = days.has(today) ? today : shiftDay(today, -1);
+  let current = 0;
+  while (days.has(cursor)) { current += 1; cursor = shiftDay(cursor, -1); }
+  let best = 0, run = 0, prev = null;
+  [...days].sort().forEach((d) => { run = prev && shiftDay(prev, 1) === d ? run + 1 : 1; best = Math.max(best, run); prev = d; });
+  return { current, best, loggedToday: days.has(today) };
+}
+
+module.exports = { Store, dayOf, shiftDay, computeStreak };

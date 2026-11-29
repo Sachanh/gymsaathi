@@ -183,7 +183,7 @@ function describeMeal(meal, lang) {
 
 /**
  * parseLog(raw) -> { entries, meal, confidence, recognized, needsDetail, text }
- * confidence: 0..1 — share of the utterance explained by exercises / numbers / foods.
+ * confidence: 0..1, share of the utterance explained by exercises / numbers / foods.
  */
 function parseLog(raw) {
   const { text } = prep(raw);

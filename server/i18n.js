@@ -55,7 +55,7 @@ const place = (d) => (d.area ? `${d.area}, ${d.city}` : d.city);
 const ASK = {
   level: { hi: 'आप जिम में नए हैं या अनुभवी? बताइए, जैसे "मैं नया हूँ" या "मुझे 5 साल हो गए"।', en: 'Are you new to the gym or experienced? For example "I\'m new" or "5 years of training".' },
   city: { hi: 'आप किस शहर या इलाके में रहते हैं?', en: 'Which city or area do you live in?' },
-  goal: { hi: 'आपका लक्ष्य क्या है — वज़न घटाना, मसल बनाना, ताकत या फ़िटनेस?', en: 'What is your goal: weight loss, muscle gain, strength or fitness?' },
+  goal: { hi: 'आपका लक्ष्य क्या है? वज़न घटाना, मसल बनाना, ताकत या फ़िटनेस?', en: 'What is your goal: weight loss, muscle gain, strength or fitness?' },
   time: { hi: 'आप जिम किस समय जाते हैं? जैसे "शाम 7 बजे"।', en: 'What time do you usually go to the gym? For example "7 PM".' },
   money_beginner: { hi: 'कोचिंग के लिए आपका बजट कितना है? जैसे "500 रुपये महीना"।', en: 'What is your budget for coaching? For example "₹500 per month".' },
   money_coach: { hi: 'आप प्रति सेशन कितने रुपये लेंगे? जैसे "200 रुपये प्रति सेशन"।', en: 'How much would you charge per session? For example "₹200 per session".' },
@@ -88,6 +88,7 @@ const M = {
       en: `Here is what I understood: ${d.name ? d.name + ', ' : ''}you are ${parts('en')}. Is that correct? Say "yes", or tell me what to change.`,
     };
   },
+  loginRequired: () => ({ hi: 'प्रोफ़ाइल सेव करने के लिए पहले लॉग इन कीजिए।', en: 'Please sign in first to save your profile.' }),
   corrected: () => ({ hi: 'ठीक कर दिया।', en: 'Updated.' }),
   askWrong: () => ({ hi: 'ठीक है, क्या गलत है? जैसे "शहर दिल्ली है" या "बजट 800 रुपये"।', en: 'Okay, what should I change? For example "city is Delhi" or "budget 800 rupees".' }),
   saved: (d) => ({ hi: `प्रोफ़ाइल सेव हो गई${d.name ? ', ' + d.name : ''}! अब आपके लिए सबसे अच्छे मैच ढूँढे जा रहे हैं।`, en: `Profile saved${d.name ? ', ' + d.name : ''}! Finding your best matches now.` }),
