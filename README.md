@@ -1,20 +1,20 @@
-# GymSaathi 🏋️ — बोलो, ट्रेन करो
+# GymSaathi 🏋️ - बोलो, ट्रेन करो
 
 **Voice-first gym buddy + peer-coaching marketplace for India.**
 
 **Live demo:** https://gymsaathi-3s9o.onrender.com (HTTPS, mic works in Chrome). It runs on a free Render instance that sleeps after 15 minutes idle, so the first load can take about a minute. Please wait for it to wake up.
-Built for the *Scaler × Wispr Flow — "India Runs on Voice"* hackathon, Round 2.
-Theme: **Livelihoods & small business** — experienced gym-goers earn ₹100–300 per session as *peer coaches*; beginners get cheap, local, human guidance in their own language.
+Built for the *Scaler × Wispr Flow - "India Runs on Voice"* hackathon, Round 2.
+Theme: **Livelihoods & small business** - experienced gym-goers earn ₹100–300 per session as *peer coaches*; beginners get cheap, local, human guidance in their own language.
 
 ## The problem
 
 India has millions of first-time gym-goers (tier-2/3 cities especially) who quit within weeks: they don't know the exercises, can't afford ₹3,000+/month personal trainers, and every fitness app assumes English typing with both hands free. At the same time, thousands of experienced lifters could earn a side income coaching a neighbour.
 
-Typing "bench press, 3 sets, 12 reps, 40 kg" between sets is impractical; *saying it* is natural. And people speak **Hindi, Hinglish and English mixed in the same sentence** — so voice is not a feature here, it is the interface:
+Typing "bench press, 3 sets, 12 reps, 40 kg" between sets is impractical; *saying it* is natural. And people speak **Hindi, Hinglish and English mixed in the same sentence** - so voice is not a feature here, it is the interface:
 
-1. **Onboarding by voice** — one spoken sentence builds the whole profile.
-2. **Matching by voice** — "pehle wale se connect karo".
-3. **Logging by voice** — hands-free, between sets, in Hindi number words ("chaalis kilo, das reps").
+1. **Onboarding by voice** - one spoken sentence builds the whole profile.
+2. **Matching by voice** - "pehle wale se connect karo".
+3. **Logging by voice** - hands-free, between sets, in Hindi number words ("chaalis kilo, das reps").
 
 ## Run it (no keys, no .env)
 
@@ -29,11 +29,36 @@ Needs Docker with Compose v2 (Docker Desktop, or Docker Engine + the compose plu
 No API keys are needed. Open it in **Chrome / Edge** (Android or desktop) for the microphone; every voice action also has a text box right next to the mic, so it also works in any other browser.
 
 Without Docker: `npm install && npm start` (Node ≥ 18) → http://localhost:3000.
-Tests: `npm test` (24 tests). Curl smoke test against a running instance: `bash scripts/smoke.sh`.
+Tests: `npm test` (38 tests). Curl smoke test against a running instance: `bash scripts/smoke.sh`.
 
 > Live demo: see the link at the top. Profiles you create on the free host are reset when it restarts; the 22 seeded profiles are always there. To host your own copy see [docs/DEPLOY.md](docs/DEPLOY.md).
 
 > Mic permission: browsers allow it on `localhost` or HTTPS. For a phone, open the app through an HTTPS tunnel/host.
+
+## Accounts, profiles and the feed
+
+GymSaathi has real accounts, editable profiles and a social feed where people share **photos, routines and logged workouts**. Tabs: **Feed, Match, Log, Profile**, with a floating orange mic that works from every screen.
+
+It runs in one of two modes, chosen by environment variables. The UI is identical.
+
+| | Local mode (default) | Supabase mode |
+|---|---|---|
+| Switch | no variables set | set **both** `SUPABASE_URL` and `SUPABASE_ANON_KEY` |
+| Login | username + passcode (scrypt-hashed), one-tap **demo account** | **Google** (when enabled in your Supabase project) and **email magic link** |
+| Data | JSON file in the `/data` docker volume | Postgres tables `profiles`, `posts`, `likes`, `follows`, `workout_logs`, `connections`, `user_state` with Row Level Security |
+| Photos | files in `/data/uploads` | Storage bucket `media` (public read, owner-only write under `<userId>/`) |
+| Needs secrets | **none**, `docker compose up` just works | only the public anon key. **No service-role key is used anywhere.** |
+
+In Supabase mode the server forwards the signed-in user's own JWT to Supabase, so Postgres RLS (not application code) decides who can write what. The schema and policies are in [`supabase/migrations`](supabase/migrations). Seeded demo profiles and posts live in code and are merged into the feed and matches in both modes.
+
+Posts: a **photo** (resized in the browser before upload), a **routine** (one exercise per line, parsed by the same Hinglish parser, e.g. `bench press 4x10 60 kg`) or a **workout** built from what you logged today by voice. Captions and routines can be dictated.
+
+### Turning on Supabase mode
+1. Create a Supabase project and run the SQL in `supabase/migrations/` (or `supabase db push`).
+2. Authentication > URL Configuration: Site URL = your app URL; add `https://<your-host>/**` and `http://localhost:3000/**` to Redirect URLs.
+3. Email magic link works out of the box (the built-in mailer is rate-limited; add custom SMTP for real traffic).
+4. Google: create an OAuth **Web** client in Google Cloud Console with authorized redirect URI `https://<project-ref>.supabase.co/auth/v1/callback`, then paste its client ID and secret in Authentication > Providers > Google. The Google button appears automatically once the provider is enabled.
+5. Run the app with `SUPABASE_URL` and `SUPABASE_ANON_KEY` set (see `.env.example`).
 
 ## The core flow (all three steps work end-to-end)
 
@@ -83,7 +108,7 @@ Browser (mobile-first SPA, no build)           Node 20 + Express                
 │   SpeechRecognition (STT)     │           │              number words → digits      │        │ logs (workout,│
 │ + text box fallback           │◀─speech───│ onboarding.js profile extraction + draft│◀──────▶│  meal, water) │
 │ speechSynthesis (TTS)         │  + data   │ matcher.js   ranking (area/time/goal/₹)│        │ connections   │
-│ Tabs: Baat · Matches · Log    │           │ workout.js   exercises, sets/reps/kg,  │        └───────────────┘
+│ Tabs: Feed Match Log Profile  │           │ workout.js   exercises, sets/reps/kg,  │        └───────────────┘
 └───────────────────────────────┘           │              foods → kcal/protein       │
                                             │ i18n.js      hi/en sentences            │
                                             │ llm.js       OPTIONAL OpenAI/Groq assist│
@@ -97,7 +122,9 @@ Browser (mobile-first SPA, no build)           Node 20 + Express                
 * **Optional LLM** (`OPENAI_API_KEY` or `GROQ_API_KEY`): only fills fields the rules couldn't extract (profile) or parses sentences the rules found nothing in (logs); output is validated; any error silently falls back to rules. Without a key the UI shows a subtle *"AI key not set · rules mode"* chip.
 
 ### API (JSON)
-`GET /api/health` · `POST /api/onboarding` `{text, draft, stage:"collect|confirm", sttConfidence?, lang?}` · `GET /api/matches?userId` · `POST /api/command` `{userId, text, sttConfidence?}` (routes matches / connect / log / summary / undo) · `POST /api/connect` · `GET /api/log?userId` · `DELETE /api/log/:id?userId` · `POST /api/language` · `POST /api/parse` `{text, kind:"profile|log"}` (debug view of the parsers).
+Accounts and feed: `GET /api/config` · `POST /api/auth/signup|login|demo|logout` (local mode) · `GET/PUT /api/me` · `POST /api/upload` (raw image) · `GET /api/feed?kind=` · `POST /api/posts` · `DELETE /api/posts/:id` · `POST /api/posts/:id/like` · `GET /api/profile/:id`. Send `Authorization: Bearer <token>` on authenticated calls.
+
+Voice and logging: `GET /api/health` · `POST /api/onboarding` `{text, draft, stage:"collect|confirm", sttConfidence?, lang?}` · `GET /api/matches` · `POST /api/command` `{text, sttConfidence?}` (routes matches / connect / log / summary / undo) · `POST /api/connect` · `GET /api/log` · `DELETE /api/log/:id` · `POST /api/language` · `POST /api/parse` `{text, kind:"profile|log"}` (debug view of the parsers).
 
 ## Environment variables (all optional)
 
@@ -106,14 +133,16 @@ Browser (mobile-first SPA, no build)           Node 20 + Express                
 | `OPENAI_API_KEY` / `GROQ_API_KEY` | _unset_ | enable LLM assist (see `.env.example`; no real keys are committed) |
 | `OPENAI_MODEL` / `GROQ_MODEL` | `gpt-4o-mini` / `llama-3.3-70b-versatile` | model override |
 | `PORT` | `3000` | HTTP port |
+| `SUPABASE_URL` / `SUPABASE_ANON_KEY` | _unset_ | set both to use Supabase Auth, Postgres and Storage (see above) |
 | `DATA_DIR` | `./data` (`/data` in Docker) | where `db.json` lives |
 | `TZ_OFFSET_MIN` | `330` | day boundary for streaks (IST) |
 
 ## Repo layout
 ```
-server/  app.js index.js text.js onboarding.js workout.js matcher.js i18n.js logbook.js store.js seed.js llm.js
-public/  index.html style.css app.js
-test/    parsers.test.js api.test.js llm.test.js
+server/  app.js index.js auth.js assistant.js repo/(local,supabase).js seedposts.js text.js onboarding.js workout.js matcher.js i18n.js logbook.js store.js seed.js llm.js
+public/  index.html css/style.css js/(main,login,talk,feed,match,log,profile,voice,state,ui).js vendor/supabase.js seed/*.svg
+supabase/migrations/  schema, RLS policies, storage bucket
+test/    parsers.test.js api.test.js llm.test.js social.test.js
 scripts/ smoke.sh      Dockerfile  docker-compose.yml  .env.example
 ```
 

@@ -15,6 +15,11 @@ services:
         value: production
       - key: TZ_OFFSET_MIN
         value: "330"
+      # Optional Supabase mode (Auth, Postgres, Storage). Without these the app runs in local mode.
+      # - key: SUPABASE_URL
+      #   sync: false
+      # - key: SUPABASE_ANON_KEY
+      #   sync: false
       # Optional LLM assist. Left out on purpose: the app runs without any key.
       # - key: GROQ_API_KEY
       #   sync: false

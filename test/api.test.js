@@ -12,7 +12,7 @@ const get = async (url) => (await fetch(base + url)).json();
 
 test.before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-'));
-  server = createApp({ dataFile: path.join(dir, 'db.json') }).listen(0);
+  server = createApp({ dataFile: path.join(dir, 'db.json'), env: {} }).listen(0);
   await new Promise((r) => server.on('listening', r));
   base = `http://127.0.0.1:${server.address().port}`;
 });
